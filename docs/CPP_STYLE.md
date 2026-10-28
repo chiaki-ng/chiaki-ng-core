@@ -75,9 +75,10 @@ public entry point. A context that other contexts call into also has a
 
 - A port is named for its caller. `src/core/users/ports` holds
   libchiaking::users::CatalogCalls, libchiaking::users::ConsoleCalls,
-  libchiaking::users::PlayCalls, libchiaking::users::TrophyCalls and
-  libchiaking::users::MessageCalls, with libchiaking::users::MembershipCalls
-  for the users context's own membership questions and
+  libchiaking::users::PlayCalls, libchiaking::users::TrophyCalls,
+  libchiaking::users::MessageCalls and libchiaking::users::PartyCalls, with
+  libchiaking::users::MembershipCalls for the users context's own membership
+  questions and
   libchiaking::users::RemotePlayAccess, the token PlayCalls lends. The
   catalog includes only its own port, and so sees nothing the play context
   may ask.

@@ -149,6 +149,12 @@ using test_support::PrintTo;
 namespace libchiaking::net::transport::rudp {
 using test_support::PrintTo;
 }
+namespace libchiaking::party {
+using test_support::PrintTo;
+}
+namespace libchiaking::party::voice_lifecycle {
+using test_support::PrintTo;
+}
 namespace libchiaking::platform {
 using test_support::PrintTo;
 }
@@ -192,6 +198,9 @@ namespace libchiaking::psn::gk {
 using test_support::PrintTo;
 }
 namespace libchiaking::psn::graphql {
+using test_support::PrintTo;
+}
+namespace libchiaking::psn::party {
 using test_support::PrintTo;
 }
 namespace libchiaking::psn::remote_play {

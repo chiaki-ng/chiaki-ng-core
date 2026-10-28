@@ -23,6 +23,10 @@
 /// @brief A player's PSN message conversations: listing them, reading one and
 /// sending text in it.
 ///
+/// @namespace libchiaking::party
+/// @brief A player's PSN parties: joining a party's voice chat through PSN's
+/// voice bridge, hearing its members and talking to them.
+///
 /// @namespace libchiaking::trophies
 /// @brief A player's trophy level, trophy list and each title's trophies.
 

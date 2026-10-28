@@ -41,6 +41,20 @@
 /// @namespace libchiaking::messages::usecases
 /// @brief The messages context's use case: talking to PSN's message groups.
 ///
+/// @namespace libchiaking::party
+/// @brief The party context's face and its voice visit.
+///
+/// @namespace libchiaking::party::usecases
+/// @brief The party context's use case: joining a party's voice chat.
+///
+/// @namespace libchiaking::party::voice_lifecycle
+/// @brief The state machine of one visit to a party's voice chat.
+///
+/// @namespace libchiaking::psn::party
+/// @brief PSN parties' wire formats: session message packets,
+/// divided messages, member properties, signalling and the voice bridge's
+/// control requests.
+///
 /// @namespace libchiaking::trophies::cache
 /// @brief The trophies kept in the record store between runs, per account.
 

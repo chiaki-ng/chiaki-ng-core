@@ -12,6 +12,7 @@
 #include <libchiaking/platform/runtime/clock_provider.hpp>
 #include <libchiaking/platform/runtime/random_provider.hpp>
 #include <libchiaking/platform/runtime/threading.hpp>
+#include <libchiaking/platform/webrtc/provider.hpp>
 #include <libchiaking/platform/websocket/provider.hpp>
 
 #include <cstdint>
@@ -53,6 +54,9 @@ enum class PlatformCapability : std::uint32_t {
   /// @brief PlatformFactory::secure_datagram returns a host-supplied
   /// provider.
   secure_datagram = 1u << 12,
+  /// @brief PlatformFactory::peer_connection returns a host-supplied
+  /// provider.
+  peer_connection = 1u << 13,
 };
 
 /// @brief Unions two capability sets.
@@ -222,6 +226,12 @@ class PlatformFactory {
   ///     AbsentSecureDatagramProvider, PlatformCapability::secure_datagram
   ///     is not reported and Kakusan is unavailable.
   virtual SecureDatagramProvider& secure_datagram() noexcept = 0;
+  /// @brief The WebRTC provider used for party voice chat.
+  ///
+  /// @return The provider. When the host supplies none it is an
+  ///     AbsentPeerConnectionProvider, PlatformCapability::peer_connection
+  ///     is not reported and party voice chat is unavailable.
+  virtual PeerConnectionProvider& peer_connection() noexcept = 0;
   /// @brief The sink for the library's log lines.
   ///
   /// @return The provider. When the host supplies none it is an
@@ -259,6 +269,8 @@ struct PlatformProviders {
   GatewayProvider* gateway{nullptr};
   /// @brief DTLS provider, or nullptr for none.
   SecureDatagramProvider* secure_datagram{nullptr};
+  /// @brief WebRTC provider, or nullptr for none.
+  PeerConnectionProvider* peer_connection{nullptr};
 };
 
 }  // namespace libchiaking::platform

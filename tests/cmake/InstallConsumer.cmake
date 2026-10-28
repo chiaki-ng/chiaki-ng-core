@@ -29,6 +29,8 @@ foreach(expected IN ITEMS include/libchiaking/platform/default.hpp include/libch
         include/libchiaking/detail/trophies/trophies.hpp
         include/libchiaking/messages.hpp include/libchiaking/messages_types.hpp
         include/libchiaking/detail/messages/messages.hpp
+        include/libchiaking/party.hpp include/libchiaking/party_types.hpp
+        include/libchiaking/detail/party/voice_chat.hpp
         include/libchiaking/play.hpp include/libchiaking/play_types.hpp
         include/libchiaking/detail/consoles/known_consoles.hpp include/libchiaking/detail/consoles/console.hpp
         include/libchiaking/detail/consoles/network_search.hpp include/libchiaking/testing/fake_console.hpp
@@ -61,7 +63,7 @@ foreach(header IN LISTS installed_headers)
     if(NOT header IN_LIST shipped_headers)
         message(FATAL_ERROR "install carries include/libchiaking/${header}, which is outside the public tree")
     endif()
-    if(NOT header MATCHES "^((users|consoles|catalog|trophies|messages|play|kakusan)(_types)?\\.hpp|(chiaki_ng|version)\\.hpp|(detail|platform|testing)/.+\\.hpp)$")
+    if(NOT header MATCHES "^((users|consoles|catalog|trophies|messages|party|play|kakusan)(_types)?\\.hpp|(chiaki_ng|version)\\.hpp|(detail|platform|testing)/.+\\.hpp)$")
         message(FATAL_ERROR "install carries include/libchiaking/${header}, which is outside the agreed public tree")
     endif()
 endforeach()
@@ -128,7 +130,7 @@ if(KAKUSAN)
 endif()
 if(EXISTS "${prefix}/include/libchiaking/chiaki_ng.hpp")
     foreach(expected IN ITEMS users.hpp users_types.hpp consoles.hpp consoles_types.hpp catalog.hpp catalog_types.hpp
-            trophies.hpp trophies_types.hpp messages.hpp messages_types.hpp
+            trophies.hpp trophies_types.hpp messages.hpp messages_types.hpp party.hpp party_types.hpp
             play.hpp play_types.hpp kakusan.hpp kakusan_types.hpp detail/expected.hpp
             detail/consoles/starting.hpp)
         if(NOT EXISTS "${prefix}/include/libchiaking/${expected}")

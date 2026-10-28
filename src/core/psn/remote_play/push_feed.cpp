@@ -52,6 +52,12 @@ auto PushFeed::type_name(psn::rest::NotificationType type) noexcept
       return "invitation_created";
     case psn::rest::NotificationType::lounge_group_changed:
       return "lounge_group_changed";
+    case psn::rest::NotificationType::party_message_created:
+      return "party_message_created";
+    case psn::rest::NotificationType::party_deleted:
+      return "party_deleted";
+    case psn::rest::NotificationType::party_changed:
+      return "party_changed";
     case psn::rest::NotificationType::unknown:
       break;
   }

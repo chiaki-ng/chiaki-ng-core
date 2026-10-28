@@ -8,6 +8,7 @@
 #include "libchiaking/detail/diagnostics/http_call_log.hpp"
 #include "libchiaking/kakusan.hpp"
 #include "libchiaking/messages.hpp"
+#include "libchiaking/party.hpp"
 #include "libchiaking/play.hpp"
 #include "libchiaking/trophies.hpp"
 #include "libchiaking/users.hpp"
@@ -167,6 +168,11 @@ class ChiakiNg {
   /// @return A reference that stays valid while any copy of this ChiakiNg
   ///     lives.
   auto messages() noexcept -> messages::Messages&;
+  /// @brief The service that joins PSN parties' voice chats through PSN's
+  /// voice bridge.
+  /// @return A reference that stays valid while any copy of this ChiakiNg
+  ///     lives.
+  auto party_voice() noexcept -> party::PartyVoice&;
   /// @brief The context that starts and owns play sessions, at home, over the
   /// internet and in the cloud.
   /// @return A reference that stays valid while any copy of this ChiakiNg
@@ -247,9 +253,9 @@ class ChiakiNg {
   /// @brief The record of the HTTP exchanges the library has made.
   ///
   /// Every call made through users(), consoles(), catalog(), trophies(),
-  /// messages(), play() and kakusan() is recorded, tagged with the context that
-  /// made it and the credentials it carried. The log is always on, kept in
-  /// memory only, and bounded; see diagnostics::HttpCallLog.
+  /// messages(), party_voice(), play() and kakusan() is recorded, tagged with
+  /// the context that made it and the credentials it carried. The log is always
+  /// on, kept in memory only, and bounded; see diagnostics::HttpCallLog.
   /// @return A reference that stays valid while any copy of this ChiakiNg
   ///     lives. Safe to use from any thread.
   auto http_calls() noexcept -> diagnostics::HttpCallLog&;

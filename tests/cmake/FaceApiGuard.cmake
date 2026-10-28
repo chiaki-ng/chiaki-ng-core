@@ -3,7 +3,7 @@ if(NOT DEFINED SOURCE_DIR)
 endif()
 
 set(include_root "${SOURCE_DIR}/include")
-set(domains users consoles catalog trophies messages play kakusan)
+set(domains users consoles catalog trophies messages party play kakusan)
 set(vocabulary_platform_headers
     libchiaking/platform/byte_units.hpp
     libchiaking/platform/diagnostics/provider.hpp

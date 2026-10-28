@@ -29,7 +29,8 @@
 namespace libchiaking::users {
 
 /// @brief The request helpers the ports onto a user share: CatalogCalls,
-/// ConsoleCalls, MessageCalls, TrophyCalls, PlayCalls and MembershipCalls.
+/// ConsoleCalls, MessageCalls, PartyCalls, TrophyCalls, PlayCalls and
+/// MembershipCalls.
 ///
 /// Each helper picks the credential PS expects for a kind of question:
 /// - the app token as held for the app library, subscriptions and the cloud

@@ -12,7 +12,7 @@ if(LIBCHIAKING_DEFAULT_CRYPTO AND TARGET libchiaking_curl)
         PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(libchiaking_default_platform
         PUBLIC libchiaking ${LIBCHIAKING_DEFAULT_CRYPTO}
-            libchiaking_curl libchiaking_gateway)
+            libchiaking_curl libchiaking_gateway libchiaking_webrtc)
     if(LIBCHIAKING_DEFAULT_CRYPTO STREQUAL "libchiaking_crypto_boringssl")
         target_compile_definitions(libchiaking_default_platform PRIVATE LIBCHIAKING_DEFAULT_PLATFORM_BORINGSSL=1)
     elseif(TARGET libchiaking_dtls_openssl)

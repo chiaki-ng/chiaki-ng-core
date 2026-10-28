@@ -75,6 +75,12 @@ class Notifications {
         return "psn:sessionManager:sys:v2:ps:invitations:created";
       case Type::lounge_group_changed:
         return "np:service:gamingLoungeGroups";
+      case Type::party_message_created:
+        return "psn:sessionManager:sys:v2:ps:customMessage:created";
+      case Type::party_deleted:
+        return "psn:sessionManager:sys:v2:partySession:deleted";
+      case Type::party_changed:
+        return "psn:sessionManager:sys:v2:ps:members:updated";
       case Type::unknown:
         break;
     }

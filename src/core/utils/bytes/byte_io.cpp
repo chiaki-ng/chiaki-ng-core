@@ -20,6 +20,14 @@ auto Reader::u64_be() noexcept -> Expected<std::uint64_t, Shortfall> {
   return load<std::uint64_t>();
 }
 
+auto Reader::u32_le() noexcept -> Expected<std::uint32_t, Shortfall> {
+  return load_little<std::uint32_t>();
+}
+
+auto Reader::u64_le() noexcept -> Expected<std::uint64_t, Shortfall> {
+  return load_little<std::uint64_t>();
+}
+
 auto Reader::i16_be() noexcept -> Expected<std::int16_t, Shortfall> {
   const auto value = load<std::uint16_t>();
   if (!value) return unexpected(value.error());
@@ -122,6 +130,8 @@ void Appender::i16_be(std::int16_t value) {
 void Appender::u16_le(std::uint16_t value) { append_le(output_, value); }
 
 void Appender::u32_le(std::uint32_t value) { append_le(output_, value); }
+
+void Appender::u64_le(std::uint64_t value) { append_le(output_, value); }
 
 void Appender::bytes(std::span<const std::byte> value) {
   output_.insert(output_.end(), value.begin(), value.end());

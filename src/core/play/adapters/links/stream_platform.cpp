@@ -54,6 +54,11 @@ auto StreamPlatform::secure_datagram() noexcept
   return platform_.secure_datagram();
 }
 
+auto StreamPlatform::peer_connection() noexcept
+    -> platform::PeerConnectionProvider& {
+  return platform_.peer_connection();
+}
+
 auto StreamPlatform::diagnostics() noexcept -> platform::DiagnosticsProvider& {
   return platform_.diagnostics();
 }

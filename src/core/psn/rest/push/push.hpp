@@ -58,6 +58,16 @@ enum class NotificationType : std::uint8_t {
   /// changed, such as a message arriving. Sent only to a channel opened as
   /// a mobile client.
   lounge_group_changed,
+  /// @brief `psn:sessionManager:sys:v2:ps:customMessage:created` or
+  /// `...:customMessage:noSeq:created`: a party member sent the user a party
+  /// core packet.
+  party_message_created,
+  /// @brief `psn:sessionManager:sys:v2:partySession:deleted`: a party the
+  /// user is in ended.
+  party_deleted,
+  /// @brief Any other `psn:sessionManager:sys:v2:ps:` event: a party's
+  /// members, their properties or its bridge changed.
+  party_changed,
   /// @brief Any other `dataType`, none, or a body that is not JSON.
   unknown,
 };
@@ -92,6 +102,15 @@ struct SessionInvitation {
   std::string sender;
   /// @brief The session the user was invited to.
   std::string session_id;
+};
+
+/// @brief A party core packet as its push carries it, still wrapped as the
+/// session manager's custom message. Plain data.
+struct PartyMessage {
+  /// @brief The message's `channel`, such as `miranda:12`.
+  std::string channel;
+  /// @brief The message's `payload`.
+  std::string payload;
 };
 
 /// @brief Finds the push server.
@@ -217,6 +236,15 @@ class Notification {
   /// @retval MessageFault The body's parse failure.
   [[nodiscard]] auto session_invitation() const
       -> Expected<SessionInvitation, MessageFault>;
+  /// @brief Reads the packet a party message push carries, from
+  /// `body.data.customMessage`.
+  ///
+  /// @return The message; its channel is empty when the push named none.
+  /// @retval bad_reply::InvalidSchema The notification is of another
+  ///     type or carries no payload.
+  /// @retval MessageFault The body's parse failure.
+  [[nodiscard]] auto party_message() const
+      -> Expected<PartyMessage, MessageFault>;
   /// @brief Tells whether a notification concerns a session, by
   /// `body.data.sessionId`.
   ///
@@ -255,6 +283,18 @@ class Notification {
   /// @brief The `dataType` of invitation_created.
   static constexpr std::string_view invitation_created_type =
       "psn:sessionManager:sys:v2:ps:invitations:created";
+  /// @brief The `dataType` of party_message_created.
+  static constexpr std::string_view party_message_type =
+      "psn:sessionManager:sys:v2:ps:customMessage:created";
+  /// @brief The other `dataType` of party_message_created.
+  static constexpr std::string_view party_message_unsequenced_type =
+      "psn:sessionManager:sys:v2:ps:customMessage:noSeq:created";
+  /// @brief The `dataType` of party_deleted.
+  static constexpr std::string_view party_deleted_type =
+      "psn:sessionManager:sys:v2:partySession:deleted";
+  /// @brief What the `dataType` of every party_changed starts with.
+  static constexpr std::string_view party_changed_prefix =
+      "psn:sessionManager:sys:v2:ps:";
   /// @brief The `dataType` of lounge_group_changed.
   static constexpr std::string_view lounge_group_type =
       "np:service:gamingLoungeGroups";
@@ -275,6 +315,8 @@ class Notification {
   struct InvitationData;
   /// @brief The session id a notification names.
   struct SessionData;
+  /// @brief The custom message of a party message notification.
+  struct PartyMessageData;
 
   /// @brief Finds a notification's type.
   ///

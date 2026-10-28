@@ -20,6 +20,21 @@
 
 namespace libchiaking::psn::rest {
 
+struct Notification::PartyMessageData {
+  struct Custom {
+    std::optional<std::string> channel;
+    std::optional<std::string> payload;
+  };
+  struct Data {
+    using keys = json::ps::CamelCaseKeys;
+    std::optional<Custom> custom_message;
+  };
+  struct Body {
+    std::optional<Data> data;
+  };
+  std::optional<Body> body;
+};
+
 auto PushChannelRequest::valid_fqdn(std::string_view host) -> bool {
   const auto allowed = [](char value) {
     return text::ascii_visible(value) && value != '/' && value != '?' &&
@@ -143,20 +158,29 @@ auto Notification::classify(
   const auto envelope =
       json::WireDialect::read_canonical<Envelope>(canonical->view());
   if (!envelope || !envelope->data_type) return NotificationType::unknown;
-  constexpr std::array<std::pair<std::string_view, NotificationType>, 8> known{{
-      {session_created_type, NotificationType::remote_play_session_created},
-      {members_created_type, NotificationType::members_created},
-      {custom_data1_updated_type, NotificationType::custom_data1_updated},
-      {session_message_created_type, NotificationType::session_message_created},
-      {members_deleted_type, NotificationType::members_deleted},
-      {session_deleted_type, NotificationType::remote_play_session_deleted},
-      {invitation_created_type, NotificationType::invitation_created},
-      {lounge_group_type, NotificationType::lounge_group_changed},
-  }};
+  constexpr std::array<std::pair<std::string_view, NotificationType>, 11> known{
+      {
+          {session_created_type, NotificationType::remote_play_session_created},
+          {members_created_type, NotificationType::members_created},
+          {custom_data1_updated_type, NotificationType::custom_data1_updated},
+          {session_message_created_type,
+           NotificationType::session_message_created},
+          {members_deleted_type, NotificationType::members_deleted},
+          {session_deleted_type, NotificationType::remote_play_session_deleted},
+          {invitation_created_type, NotificationType::invitation_created},
+          {lounge_group_type, NotificationType::lounge_group_changed},
+          {party_message_type, NotificationType::party_message_created},
+          {party_message_unsequenced_type,
+           NotificationType::party_message_created},
+          {party_deleted_type, NotificationType::party_deleted},
+      }};
   const auto found =
       std::ranges::find(known, *envelope->data_type,
                         &std::pair<std::string_view, NotificationType>::first);
-  return found == known.end() ? NotificationType::unknown : found->second;
+  if (found != known.end()) return found->second;
+  if (envelope->data_type->starts_with(party_changed_prefix))
+    return NotificationType::party_changed;
+  return NotificationType::unknown;
 }
 
 template <class Message>
@@ -294,6 +318,19 @@ auto Notification::session_message_payload() const
       !message->body->data->session_message->payload)
     return unexpected(MessageFault{bad_reply::InvalidSchema{}});
   return std::move(*message->body->data->session_message->payload);
+}
+
+auto Notification::party_message() const
+    -> Expected<PartyMessage, MessageFault> {
+  const auto message =
+      typed<PartyMessageData>(NotificationType::party_message_created);
+  if (!message) return unexpected(MessageFault{message.error()});
+  if (!message->body || !message->body->data ||
+      !message->body->data->custom_message ||
+      !message->body->data->custom_message->payload)
+    return unexpected(MessageFault{bad_reply::InvalidSchema{}});
+  const auto& custom = *message->body->data->custom_message;
+  return PartyMessage{custom.channel.value_or(""), *custom.payload};
 }
 
 auto Notification::belongs_to_session(std::string_view session_id,

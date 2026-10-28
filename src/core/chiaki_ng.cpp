@@ -22,6 +22,7 @@ class ChiakiNg::Wiring {
   diagnostics::RecordingPlatform catalog_platform_;
   diagnostics::RecordingPlatform trophies_platform_;
   diagnostics::RecordingPlatform messages_platform_;
+  diagnostics::RecordingPlatform party_platform_;
   diagnostics::RecordingPlatform play_platform_;
   users::RequestBudget psn_budget_;
 
@@ -42,6 +43,7 @@ class ChiakiNg::Wiring {
                            diagnostics::HttpArea::trophies),
         messages_platform_(platform, http_calls,
                            diagnostics::HttpArea::messages),
+        party_platform_(platform, http_calls, diagnostics::HttpArea::party),
         play_platform_(platform, http_calls, diagnostics::HttpArea::play),
         psn_budget_(platform.threading(), platform.clock()),
         users(users_platform_.recorded_http(), stores.credentials,
@@ -59,6 +61,7 @@ class ChiakiNg::Wiring {
                  psn_budget_, sink_of(platform)),
         messages(messages_platform_.recorded_http(), platform.clock(),
                  platform.wall_clock(), sink_of(platform)),
+        party_voice(party_platform_),
         play(start ? std::make_unique<play::Play::Core>(
                          play_platform_, consoles, catalog, stores.datacenters,
                          pairer, sink_of(platform), std::move(*start))
@@ -132,6 +135,7 @@ class ChiakiNg::Wiring {
   catalog::Catalog catalog;
   trophies::Trophies trophies;
   messages::Messages messages;
+  party::PartyVoice party_voice;
   play::Play play;
 
  private:
@@ -219,6 +223,10 @@ auto ChiakiNg::trophies() noexcept -> trophies::Trophies& {
 
 auto ChiakiNg::messages() noexcept -> messages::Messages& {
   return wiring_->messages;
+}
+
+auto ChiakiNg::party_voice() noexcept -> party::PartyVoice& {
+  return wiring_->party_voice;
 }
 
 auto ChiakiNg::play() noexcept -> play::Play& { return wiring_->play; }

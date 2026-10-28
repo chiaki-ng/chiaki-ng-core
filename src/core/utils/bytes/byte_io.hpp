@@ -82,6 +82,16 @@ class Reader {
   /// @return The value.
   /// @retval Shortfall Fewer than 2 bytes are left.
   [[nodiscard]] auto i16_be() noexcept -> Expected<std::int16_t, Shortfall>;
+  /// @brief Reads a little-endian 32-bit unsigned integer.
+  ///
+  /// @return The value.
+  /// @retval Shortfall Fewer than 4 bytes are left.
+  [[nodiscard]] auto u32_le() noexcept -> Expected<std::uint32_t, Shortfall>;
+  /// @brief Reads a little-endian 64-bit unsigned integer.
+  ///
+  /// @return The value.
+  /// @retval Shortfall Fewer than 8 bytes are left.
+  [[nodiscard]] auto u64_le() noexcept -> Expected<std::uint64_t, Shortfall>;
   /// @brief Takes the next bytes as a view.
   ///
   /// @param count How many bytes to take; zero takes an empty view.
@@ -114,6 +124,17 @@ class Reader {
     const auto view = take(sizeof(T));
     if (!view) return unexpected(view.error());
     return load_be<T>(view.value());
+  }
+  /// @brief Reads a little-endian unsigned integer of the type's width.
+  ///
+  /// @tparam T The unsigned integer type to read.
+  /// @return The value.
+  /// @retval Shortfall Fewer than `sizeof(T)` bytes are left.
+  template <std::unsigned_integral T>
+  [[nodiscard]] auto load_little() noexcept -> Expected<T, Shortfall> {
+    const auto view = take(sizeof(T));
+    if (!view) return unexpected(view.error());
+    return load_le<T>(view.value());
   }
 
   /// @brief The bytes being read.
@@ -300,6 +321,10 @@ class Appender {
   ///
   /// @param value The value.
   void u32_le(std::uint32_t value);
+  /// @brief Appends a little-endian 64-bit unsigned integer.
+  ///
+  /// @param value The value.
+  void u64_le(std::uint64_t value);
   /// @brief Appends bytes as they are.
   ///
   /// @param value The bytes; must not be part of the output vector.

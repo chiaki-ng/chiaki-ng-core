@@ -18,8 +18,13 @@ namespace libchiaking::consoles::usecases {
 
 class PushAlerts::Inbox final : public users::PushChannel::Listener {
  public:
-  /// @brief A push or a change of the channel.
-  using Item = std::variant<psn::rest::Notification, users::PushChannel::News>;
+  /// @brief Stands for the items dropped while the inbox was full, ahead of
+  /// those still held. Plain data.
+  struct Overflow {};
+
+  /// @brief A push, a change of the channel, or word that items were dropped.
+  using Item = std::variant<psn::rest::Notification, users::PushChannel::News,
+                            Overflow>;
 
   /// @brief Makes an empty inbox.
   ///
@@ -50,16 +55,19 @@ class PushAlerts::Inbox final : public users::PushChannel::Listener {
   /// @param news The news.
   void on_news(const users::PushChannel::News& news) override { hold(news); }
 
-  /// @brief Waits for the oldest item held.
+  /// @brief Waits for the oldest item held, telling of dropped items first.
   ///
   /// @param stop Ends the wait.
-  /// @return The item, or nothing once stopped.
+  /// @return The item, Overflow when items were dropped since the last call,
+  ///     or nothing once stopped.
   auto next(const platform::StopToken& stop) -> std::optional<Item> {
     platform::Lock lock{mutex_};
-    while (held_.empty() && !stop.stop_requested())
-      static_cast<void>(ready_.wait_for(lock, wait_slice, stop,
-                                        [this] { return !held_.empty(); }));
+    while (held_.empty() && !overflowed_ && !stop.stop_requested())
+      static_cast<void>(ready_.wait_for(lock, wait_slice, stop, [this] {
+        return !held_.empty() || overflowed_;
+      }));
     if (stop.stop_requested()) return std::nullopt;
+    if (std::exchange(overflowed_, false)) return Item{Overflow{}};
     return held_.take();
   }
 
@@ -67,13 +75,16 @@ class PushAlerts::Inbox final : public users::PushChannel::Listener {
   /// @brief How long one wait lasts before the stop is checked again.
   static constexpr std::chrono::seconds wait_slice{1};
 
-  /// @brief Holds an item, dropping the oldest when full, and wakes next().
+  /// @brief Holds an item, dropping the oldest when full and noting that it
+  /// did, and wakes next().
   ///
   /// @param item The item.
   void hold(Item item) {
     {
       const platform::Lock lock{mutex_};
+      const auto dropped = held_.shed();
       static_cast<void>(held_.push(std::move(item)));
+      if (held_.shed() != dropped) overflowed_ = true;
     }
     ready_.notify_all();
   }
@@ -84,6 +95,8 @@ class PushAlerts::Inbox final : public users::PushChannel::Listener {
   platform::ConditionVariable ready_;
   /// @brief The items, oldest first.
   containers::BoundedQueue<Item> held_;
+  /// @brief Whether items were dropped since next() last told of it.
+  bool overflowed_{};
 };
 
 PushAlerts::PushAlerts(platform::HttpProvider& http,
@@ -126,6 +139,13 @@ auto PushAlerts::run(users::PsUser& user, AlertWatcher& watcher,
   while (auto item = inbox.next(stop)) {
     if (auto* push = std::get_if<psn::rest::Notification>(&*item)) {
       handle(*push, user, watcher, known, stop);
+      continue;
+    }
+    if (std::holds_alternative<Inbox::Overflow>(*item)) {
+      failing_since.reset();
+      note("[ALERTS] pushes came faster than they were handled, listing what "
+           "was missed");
+      catch_up(user, watcher, known, stop);
       continue;
     }
     const auto& news = std::get<users::PushChannel::News>(*item);

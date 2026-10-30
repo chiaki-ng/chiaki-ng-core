@@ -87,6 +87,43 @@ TEST_F(InvitationAlerts, KeepOnlyTheirOwnPushesWhilePartySignallingFloods) {
   EXPECT_EQ(arrivals.heard()[0].sender, "Friend");
 }
 
+TEST_F(InvitationAlerts, ListAgainAfterMoreMessagesArriveThanAreHeld) {
+  Reply slow{200,
+             Rig::notifications({Rig::notification("NUC3", Rig::session_a),
+                                 Rig::notification("NUC3", Rig::session_b)})};
+  slow.during = [] {
+    test_support::LiveProviders::nap(std::chrono::milliseconds{300});
+  };
+  rig.lists(
+      {{200, Rig::notifications({Rig::notification("NUC3", Rig::session_a)})},
+       slow,
+       {200, Rig::notifications({Rig::notification("NUC3", Rig::session_a),
+                                 Rig::notification("NUC3", Rig::session_b),
+                                 Rig::notification("NUC3", Rig::session_c)})}});
+  std::vector<std::string> pushed{
+      R"({"dataType":"psn:sessionManager:sys:v2:ps:invitations:created"})"};
+  for (int message = 0;
+       message < 2 * static_cast<int>(
+                         libchiaking::consoles::usecases::PushAlerts::most_held);
+       ++message)
+    pushed.emplace_back(
+        R"({"dataType":"np:service:gamingLoungeGroups","from":{"onlineId":"Friend"},)"
+        R"("body":{"extendedData":{"data":{"value":{"pushEventId":"101",)"
+        R"("groupId":"group-2","threadId":"thread-2","messageUid":"m-2"}}}}})");
+  PushServer server{std::move(pushed)};
+  Arrivals arrivals;
+  rig.watch(server, arrivals, [&] {
+    return arrivals.seen().size() == 2 &&
+           arrivals.heard().size() ==
+               libchiaking::consoles::usecases::PushAlerts::most_held;
+  });
+  EXPECT_EQ(arrivals.seen(), (Sessions{std::string{Rig::session_b},
+                                       std::string{Rig::session_c}}));
+  EXPECT_EQ(arrivals.heard().size(),
+            libchiaking::consoles::usecases::PushAlerts::most_held);
+  EXPECT_EQ(rig.account.http.count("userNotificationManager"), 3);
+}
+
 TEST_F(InvitationAlerts,
        ShareTheirPushChannelWithAVoiceChatWithoutReconnecting) {
   rig.lists(

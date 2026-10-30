@@ -149,6 +149,7 @@ class PartySessions {
   /// @param party_id The party.
   /// @param language The locale to send.
   /// @return The party.
+  /// @retval bad_request::InvalidMessage The party id is not path safe.
   /// @retval bad_reply::InvalidSchema The reply names no such party.
   /// @retval Error A transport failure, an error status or an unreadable
   ///     reply.
@@ -165,6 +166,8 @@ class PartySessions {
   /// @param custom_data3 The value, already encoded.
   /// @param language The locale to send.
   /// @return Nothing once PSN stored it.
+  /// @retval bad_request::InvalidMessage The party id is not path safe, or
+  ///     the body could not be written.
   /// @retval Error A transport failure or an error status.
   [[nodiscard]] auto update_presence(std::string_view party_id,
                                      std::string_view custom_data3,
@@ -180,6 +183,8 @@ class PartySessions {
   /// @param custom_data4 The member properties, already encoded.
   /// @param language The locale to send.
   /// @return Nothing once PSN stored them.
+  /// @retval bad_request::InvalidMessage The party id is not path safe, or
+  ///     the body could not be written.
   /// @retval Error A transport failure or an error status.
   [[nodiscard]] auto update_member(std::string_view party_id,
                                    std::string_view custom_data4,
@@ -196,6 +201,8 @@ class PartySessions {
   /// @param language The locale to send.
   /// @return BridgePublication::taken on 409 or 412, when another member's
   ///     bridge won.
+  /// @retval bad_request::InvalidMessage The party id is not path safe, the
+  ///     bridge has no id, or the body could not be written.
   /// @retval Error A transport failure or another error status.
   [[nodiscard]] auto publish_bridge(std::string_view party_id,
                                     const PartySessionBridge& bridge,
@@ -213,8 +220,9 @@ class PartySessions {
   /// @param packet The packet.
   /// @param language The locale to send.
   /// @return Nothing once PSN accepted it.
-  /// @retval bad_request::InvalidMessage No recipients, too many, or one on
-  ///     an unknown platform.
+  /// @retval bad_request::InvalidMessage The party id is not path safe, no
+  ///     recipients, too many, one on an unknown platform, or the body could
+  ///     not be written.
   /// @retval Error A transport failure or an error status.
   [[nodiscard]] auto send_packet(
       std::string_view party_id,
@@ -230,6 +238,8 @@ class PartySessions {
   /// @param account_id The user's account id.
   /// @param language The locale to send.
   /// @return Nothing once PSN removed the user, or the user was not there.
+  /// @retval bad_request::InvalidMessage The party id is not path safe, or
+  ///     the account id is zero.
   /// @retval Error A transport failure or another error status.
   [[nodiscard]] auto leave(std::string_view party_id, std::uint64_t account_id,
                            std::string_view language)
@@ -354,6 +364,7 @@ class PartySessions {
   /// @param language The locale to send.
   /// @param view The view; `v3` lists the members, `v2` the bridges.
   /// @return The party as that view reports it.
+  /// @retval bad_request::InvalidMessage The party id is not path safe.
   /// @retval bad_reply::InvalidSchema The reply names no such party.
   /// @retval Error A transport failure, an error status or an unreadable
   ///     reply.

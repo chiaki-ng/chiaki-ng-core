@@ -55,7 +55,8 @@ class PushAlerts {
   /// @brief How long the channel may stay closed, from its first failed
   /// attempt or drop, before the watch gives up at the next failed attempt.
   static constexpr std::chrono::minutes give_up_after{2};
-  /// @brief Pushes and news held for the watch before the oldest is dropped.
+  /// @brief Pushes and news held for the watch before the oldest is dropped;
+  /// the watch lists the invitations again once it reaches those still held.
   static constexpr std::size_t most_held = 64;
   /// @brief The pauses before each read of the list after an invitation
   /// push, the first read made at once.
@@ -108,8 +109,8 @@ class PushAlerts {
   /// takes it, so the channel's thread never waits for a listing.
   class Inbox;
 
-  /// @brief Lists the invitations once after the channel opened again, and
-  /// announces those that arrived while it was closed.
+  /// @brief Lists the invitations once after the channel opened again or
+  /// pushes were dropped, and announces those that arrived meanwhile.
   ///
   /// @param user The signed-in user.
   /// @param watcher Told of each new invitation.

@@ -69,10 +69,14 @@ class PushChannel {
   };
 
   /// @brief Told of each push and of the connection's news, on the channel's
-  /// thread.
+  /// thread, except the News::Kind::opened told to a listener that subscribes
+  /// while the connection is open, which comes on the subscribing thread
+  /// before subscribe() returns.
   ///
-  /// Each call must return quickly and must not subscribe to or end a
-  /// subscription of the channel: the channel holds its lock while it calls.
+  /// The channel holds its locks during every call. Each call must return
+  /// quickly and must not subscribe to the channel or end a subscription of
+  /// it, which would deadlock; for the same reason a listener must not hold a
+  /// lock its calls take while it subscribes or ends a subscription.
   class Listener {
    public:
     /// @brief Releases the listener.

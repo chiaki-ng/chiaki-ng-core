@@ -92,6 +92,7 @@ class RtcBridge {
   /// @param base The base URL.
   /// @param bridge The bridge.
   /// @return The seat and the bridge's offer.
+  /// @retval bad_request::InvalidMessage The bridge id is not path safe.
   /// @retval bad_reply::InvalidSchema The reply has no peer id or offer.
   /// @retval Error A transport failure, an error status or an unreadable
   ///     reply.
@@ -108,6 +109,8 @@ class RtcBridge {
   /// @param bridge The bridge.
   /// @param peer_id The seat.
   /// @return The offer.
+  /// @retval bad_request::InvalidMessage The bridge or seat id is not path
+  ///     safe.
   /// @retval bad_reply::InvalidSchema The reply has no offer.
   /// @retval Error A transport failure, an error status or an unreadable
   ///     reply.
@@ -125,6 +128,8 @@ class RtcBridge {
   /// @param peer_id The seat.
   /// @param sdp The answer.
   /// @return Nothing once the bridge took it.
+  /// @retval bad_request::InvalidMessage The bridge or seat id is not path
+  ///     safe, the answer is empty, or the body could not be written.
   /// @retval Error A transport failure or an error status.
   [[nodiscard]] auto answer(std::string_view base, const CreatedBridge& bridge,
                             std::string_view peer_id, std::string_view sdp)
@@ -137,6 +142,8 @@ class RtcBridge {
   /// @param bridge The bridge.
   /// @param peer_id The seat.
   /// @return Nothing once the seat is gone, or it was gone already.
+  /// @retval bad_request::InvalidMessage The bridge or seat id is not path
+  ///     safe.
   /// @retval Error A transport failure or another error status.
   [[nodiscard]] auto leave_seat(std::string_view base,
                                 const CreatedBridge& bridge,

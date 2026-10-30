@@ -30,18 +30,12 @@ auto PartyCalls::party_join(net::http::Client& http, std::string_view party_id,
                             std::string_view push_context,
                             std::string_view custom_data4,
                             std::string_view language)
-    -> Expected<void, Unanswered> {
-  auto sent = request().asked_of_console_directory<bool>(
-      http,
-      [&](psn::auth::BearerToken token)
-          -> Expected<bool, psn::rest::PartySessions::SendError> {
-        auto done = psn::rest::PartySessions{http, std::move(token)}.join(
+    -> Expected<std::string, Unanswered> {
+  return request().asked_of_console_directory<std::string>(
+      http, [&](psn::auth::BearerToken token) {
+        return psn::rest::PartySessions{http, std::move(token)}.join(
             party_id, push_context, custom_data4, language);
-        if (!done) return unexpected(std::move(done.error()));
-        return true;
       });
-  if (!sent) return unexpected(sent.error());
-  return {};
 }
 
 auto PartyCalls::party_read(net::http::Client& http, std::string_view party_id,
@@ -52,6 +46,25 @@ auto PartyCalls::party_read(net::http::Client& http, std::string_view party_id,
         return psn::rest::PartySessions{http, std::move(token)}.read(party_id,
                                                                      language);
       });
+}
+
+auto PartyCalls::party_update_presence(net::http::Client& http,
+                                       std::string_view party_id,
+                                       std::string_view custom_data3,
+                                       std::string_view language)
+    -> Expected<void, Unanswered> {
+  auto sent = request().asked_of_console_directory<bool>(
+      http,
+      [&](psn::auth::BearerToken token)
+          -> Expected<bool, psn::rest::PartySessions::SendError> {
+        auto done =
+            psn::rest::PartySessions{http, std::move(token)}.update_presence(
+                party_id, custom_data3, language);
+        if (!done) return unexpected(std::move(done.error()));
+        return true;
+      });
+  if (!sent) return unexpected(sent.error());
+  return {};
 }
 
 auto PartyCalls::party_update_member(net::http::Client& http,

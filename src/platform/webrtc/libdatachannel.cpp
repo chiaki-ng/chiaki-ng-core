@@ -7,12 +7,18 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
+#include <chrono>
+#include <ctime>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <exception>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -22,6 +28,55 @@
 #include <vector>
 
 namespace libchiaking::platform {
+
+namespace {
+
+auto sdp_lines(std::string_view sdp) -> std::vector<std::string_view> {
+  std::vector<std::string_view> lines;
+  while (!sdp.empty()) {
+    const auto end = sdp.find('\n');
+    auto line = sdp.substr(0, end);
+    sdp = end == std::string_view::npos ? std::string_view{} : sdp.substr(end + 1);
+    if (line.ends_with('\r')) line.remove_suffix(1);
+    lines.push_back(line);
+  }
+  return lines;
+}
+
+auto legacy_sctp_if_offered(std::string answer, std::string_view offer)
+    -> std::string {
+  std::string_view sctpmap;
+  for (const auto line : sdp_lines(offer)) {
+    if (line.starts_with("m=application ") &&
+        line.find(" DTLS/SCTP ") == std::string_view::npos)
+      return answer;
+    if (line.starts_with("a=sctpmap:")) sctpmap = line;
+  }
+  if (sctpmap.empty()) return answer;
+  const auto port =
+      sctpmap.substr(10, sctpmap.find(' ') == std::string_view::npos
+                             ? std::string_view::npos
+                             : sctpmap.find(' ') - 10);
+  std::string rewritten;
+  bool application = false;
+  for (const auto line : sdp_lines(answer)) {
+    if (line.starts_with("m=")) application = line.starts_with("m=application ");
+    if (application && line.starts_with("m=application ")) {
+      rewritten += "m=application 9 DTLS/SCTP " + std::string{port} + "\r\n";
+      continue;
+    }
+    if (application && line.starts_with("a=sctp-port:")) {
+      rewritten += std::string{sctpmap} + "\r\n";
+      continue;
+    }
+    if (application && line.starts_with("a=max-message-size:")) continue;
+    if (line.empty()) continue;
+    rewritten += std::string{line} + "\r\n";
+  }
+  return rewritten;
+}
+
+}  // namespace
 
 class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
   static constexpr std::string_view opus_format = "opus";
@@ -58,11 +113,19 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
         return;
       auto local = peer.localDescription();
       if (!local) return;
+      const bool offering = local->type() == rtc::Description::Type::Offer;
+      auto remote = peer.remoteDescription();
+      auto sdp = std::string(*local);
+      if (remote && !offering)
+        sdp = legacy_sctp_if_offered(std::move(sdp), std::string(*remote));
       {
         Lock lock{mutex_};
         if (announced_) return;
         announced_ = true;
-        control_.push_back(PeerAnswerReady{.sdp = std::string(*local)});
+        if (offering)
+          control_.push_back(PeerOfferReady{.sdp = std::move(sdp)});
+        else
+          control_.push_back(PeerAnswerReady{.sdp = std::move(sdp)});
       }
       ready_.notify_all();
     }
@@ -110,9 +173,43 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
     bool announced_{};
   };
 
+  /// Writes each outgoing RTP packet's audio level as one-byte header
+  /// extension 1 (RFC 6464 in the RFC 8285 one-byte form).
+  class AudioLevelExtension final : public rtc::MediaHandler {
+   public:
+    void set(std::uint8_t level) noexcept { level_.store(level); }
+
+    void outgoing(rtc::message_vector& messages,
+                  const rtc::message_callback&) override {
+      constexpr std::size_t fixed = 12;
+      constexpr std::byte extension_bit{0x10};
+      for (auto& message : messages) {
+        if (!message || message->type != rtc::Message::Binary ||
+            message->size() < fixed || rtc::IsRtcp(*message))
+          continue;
+        auto& packet = *message;
+        if ((packet[0] & extension_bit) != std::byte{0}) continue;
+        const auto csrcs = std::to_integer<std::size_t>(packet[0] & std::byte{0x0F});
+        const auto at = fixed + 4 * csrcs;
+        if (packet.size() < at) continue;
+        const std::array<std::byte, 8> extension{
+            std::byte{0xBE}, std::byte{0xDE}, std::byte{0x00}, std::byte{0x01},
+            std::byte{0x10}, std::byte{level_.load()}, std::byte{0x00},
+            std::byte{0x00}};
+        packet.insert(packet.begin() + static_cast<std::ptrdiff_t>(at),
+                      extension.begin(), extension.end());
+        packet[0] |= extension_bit;
+      }
+    }
+
+   private:
+    std::atomic<std::uint8_t> level_{0x7F};
+  };
+
   struct SendingLine {
     std::shared_ptr<rtc::Track> track;
     std::shared_ptr<rtc::RtpPacketizationConfig> config;
+    std::shared_ptr<AudioLevelExtension> level;
   };
 
   class Channels : public std::enable_shared_from_this<Channels> {
@@ -260,6 +357,8 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
       }
       std::vector<PeerAudioLine> lines;
       try {
+        inbox_->rearm();
+        peer_->setRemoteDescription(*offer);
         for (int index = 0; index < offer->mediaCount(); ++index) {
           auto entry = offer->media(index);
           auto* const* media = std::get_if<rtc::Description::Media*>(&entry);
@@ -276,8 +375,6 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
         }
         if (lines.empty() && !offer->hasApplication())
           return unexpected(PeerConnectionError::invalid_description);
-        inbox_->rearm();
-        peer_->setRemoteDescription(*offer);
         peer_->setLocalDescription(rtc::Description::Type::Answer);
         inbox_->announce(*peer_);
       } catch (const std::exception&) {
@@ -287,8 +384,85 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
       return lines;
     }
 
+    auto offer(const PeerOfferLine& wanted)
+        -> Expected<PeerAudioLine, PeerConnectionError> override {
+      if (wanted.channel_label.empty())
+        return unexpected(PeerConnectionError::invalid_argument);
+      Lock lock{mutex_};
+      if (!peer_ || closed_ || answered_ || offered_)
+        return unexpected(PeerConnectionError::invalid_state);
+      PeerAudioLine line{.mid = "0",
+                         .direction = PeerMediaDirection::send_receive,
+                         .payload_type = wanted.payload_type,
+                         .ssrc = fresh_ssrc(),
+                         .clock_rate = wanted.clock_rate};
+      try {
+        rtc::Description::Audio audio{line.mid,
+                                      rtc::Description::Direction::SendRecv};
+        audio.addAudioCodec(line.payload_type,
+                            std::string{opus_format} + "/" +
+                                std::to_string(line.clock_rate) + "/2",
+                            "minptime=10;stereo=0;useinbandfec=1");
+        audio.addExtMap(rtc::Description::Entry::ExtMap{
+            1, "urn:ietf:params:rtp-hdrext:ssrc-audio-level"});
+        audio.addSSRC(
+            line.ssrc, profile_.media_name, profile_.media_name,
+            profile_.track_name.empty() ? line.mid : profile_.track_name);
+        auto track = peer_->addTrack(std::move(audio));
+        send_on(track, line);
+        listen(track, line.mid);
+        receiving_.push_back(std::move(track));
+        lines_.emplace(line.mid, line);
+        // The answering side takes the DTLS client role, which owns the even
+        // stream ids.
+        next_stream_ = 1;
+        rtc::DataChannelInit init;
+        init.id = next_stream_;
+        next_stream_ = static_cast<std::uint16_t>(next_stream_ + 2);
+        channels_->adopt(peer_->createDataChannel(wanted.channel_label, init));
+        inbox_->rearm();
+        peer_->setLocalDescription(rtc::Description::Type::Offer);
+        inbox_->announce(*peer_);
+      } catch (const std::exception&) {
+        return unexpected(PeerConnectionError::internal);
+      }
+      offered_ = true;
+      return line;
+    }
+
+    auto accept_answer(std::string_view sdp)
+        -> Expected<void, PeerConnectionError> override {
+      Lock lock{mutex_};
+      if (!peer_ || closed_ || !offered_ || answered_)
+        return unexpected(PeerConnectionError::invalid_state);
+      try {
+        peer_->setRemoteDescription(
+            rtc::Description{std::string(sdp), rtc::Description::Type::Answer});
+      } catch (const std::exception&) {
+        return unexpected(PeerConnectionError::invalid_description);
+      }
+      answered_ = true;
+      return {};
+    }
+
+    auto add_candidate(std::string_view candidate)
+        -> Expected<void, PeerConnectionError> override {
+      Lock lock{mutex_};
+      if (!peer_ || closed_ || !answered_)
+        return unexpected(PeerConnectionError::invalid_state);
+      if (candidate.starts_with("a=")) candidate.remove_prefix(2);
+      try {
+        const auto offer = peer_->remoteDescription();
+        peer_->addRemoteCandidate(rtc::Candidate{
+            std::string(candidate), offer ? offer->bundleMid() : "0"});
+      } catch (const std::exception&) {
+        return unexpected(PeerConnectionError::invalid_description);
+      }
+      return {};
+    }
+
     auto send_audio(std::string_view mid, std::span<const std::byte> frame,
-                    std::uint32_t timestamp)
+                    std::uint32_t timestamp, std::uint8_t audio_level)
         -> Expected<void, PeerConnectionError> override {
       if (frame.empty())
         return unexpected(PeerConnectionError::invalid_argument);
@@ -299,6 +473,7 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
         if (found == sending_.end())
           return unexpected(PeerConnectionError::invalid_argument);
         track = found->second.track;
+        found->second.level->set(audio_level);
       }
       if (!track->isOpen())
         return unexpected(PeerConnectionError::invalid_state);
@@ -313,6 +488,22 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
 
     auto open_channel(std::string_view label, std::string_view protocol)
         -> Expected<std::uint16_t, PeerConnectionError> override {
+      rtc::DataChannelInit init;
+      init.protocol = std::string(protocol);
+      return open(label, std::move(init));
+    }
+
+    auto open_channel_with(std::string_view label, bool ordered,
+                           std::optional<std::uint32_t> max_retransmits)
+        -> Expected<std::uint16_t, PeerConnectionError> override {
+      rtc::DataChannelInit init;
+      init.reliability.unordered = !ordered;
+      if (max_retransmits) init.reliability.maxRetransmits = *max_retransmits;
+      return open(label, std::move(init));
+    }
+
+    auto open(std::string_view label, rtc::DataChannelInit init)
+        -> Expected<std::uint16_t, PeerConnectionError> {
       if (label.empty())
         return unexpected(PeerConnectionError::invalid_argument);
       std::shared_ptr<rtc::PeerConnection> peer;
@@ -332,8 +523,6 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
         } while (channels_->find(chosen) != nullptr);
       }
       try {
-        rtc::DataChannelInit init;
-        init.protocol = std::string(protocol);
         init.id = chosen;
         channel = peer->createDataChannel(std::string(label), init);
       } catch (const std::exception&) {
@@ -375,7 +564,7 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
       std::shared_ptr<rtc::PeerConnection> peer;
       {
         Lock lock{mutex_};
-        if (answered_) peer = peer_;
+        if (answered_ || offered_) peer = peer_;
       }
       if (peer) inbox_->announce(*peer);
       return inbox_->take(stop, timeout);
@@ -428,7 +617,7 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
     }
 
     static auto opus_payload_type(const rtc::Description::Media& media)
-        -> std::optional<int> {
+        -> std::optional<std::pair<int, std::uint32_t>> {
       for (const auto type : media.payloadTypes()) {
         const auto* map = media.rtpMap(type);
         if (map == nullptr) continue;
@@ -436,9 +625,8 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
         std::ranges::transform(format, format.begin(), [](unsigned char c) {
           return static_cast<char>(std::tolower(c));
         });
-        if (format == opus_format &&
-            map->clockRate == static_cast<int>(opus_clock_rate))
-          return type;
+        if (format == opus_format && map->clockRate > 0)
+          return std::pair{type, static_cast<std::uint32_t>(map->clockRate)};
       }
       return std::nullopt;
     }
@@ -461,18 +649,24 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
 
     auto accept(const rtc::Description::Media& remote)
         -> std::optional<PeerAudioLine> {
-      const auto payload_type = opus_payload_type(remote);
-      if (!payload_type) return std::nullopt;
+      const auto opus = opus_payload_type(remote);
+      if (!opus) return std::nullopt;
+      const auto payload_type = opus->first;
       auto local = remote.reciprocate();
+      // The offer's own msid would come back as a second track id beside
+      // this host's, and a Chromium-based peer refuses an answer whose media
+      // section names two.
+      local.removeAttribute("msid");
       for (const auto type : local.payloadTypes())
-        if (type != *payload_type) local.removeRtpMap(type);
+        if (type != payload_type) local.removeRtpMap(type);
       const auto direction = direction_of(local.direction());
       const bool sends = direction == PeerMediaDirection::send_receive ||
                          direction == PeerMediaDirection::send_only;
       PeerAudioLine line{
           .mid = local.mid(),
           .direction = direction,
-          .payload_type = static_cast<std::uint8_t>(*payload_type)};
+          .payload_type = static_cast<std::uint8_t>(payload_type),
+          .clock_rate = opus->second};
       if (sends) {
         line.ssrc = fresh_ssrc();
         local.addSSRC(
@@ -480,18 +674,24 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
             profile_.track_name.empty() ? local.mid() : profile_.track_name);
       }
       auto track = peer_->addTrack(std::move(local));
-      if (sends) {
-        auto config = std::make_shared<rtc::RtpPacketizationConfig>(
-            line.ssrc, profile_.media_name, line.payload_type, opus_clock_rate);
-        auto packetizer = std::make_shared<rtc::OpusRtpPacketizer>(config);
-        packetizer->addToChain(std::make_shared<rtc::RtcpSrReporter>(config));
-        track->setMediaHandler(packetizer);
-        sending_.emplace(line.mid,
-                         SendingLine{.track = track, .config = config});
-      }
+      if (sends) send_on(track, line);
       listen(track, line.mid);
       receiving_.push_back(std::move(track));
       return line;
+    }
+
+    void send_on(const std::shared_ptr<rtc::Track>& track,
+                 const PeerAudioLine& line) {
+      auto config = std::make_shared<rtc::RtpPacketizationConfig>(
+          line.ssrc, profile_.media_name, line.payload_type, line.clock_rate);
+      auto packetizer = std::make_shared<rtc::OpusRtpPacketizer>(config);
+      auto level = std::make_shared<AudioLevelExtension>();
+      packetizer->addToChain(level);
+      packetizer->addToChain(std::make_shared<rtc::RtcpSrReporter>(config));
+      track->setMediaHandler(packetizer);
+      sending_.emplace(line.mid, SendingLine{.track = track,
+                                             .config = config,
+                                             .level = std::move(level)});
     }
 
     void listen(const std::shared_ptr<rtc::Track>& track, std::string mid) {
@@ -550,6 +750,7 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
     std::map<std::string, PeerAudioLine> lines_;
     std::vector<std::shared_ptr<rtc::Track>> receiving_;
     std::uint16_t next_stream_{};
+    bool offered_{};
     bool answered_{};
     bool closed_{};
   };
@@ -583,6 +784,37 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
 auto make_peer_connection_provider(ThreadingProvider& threading,
                                    const ClockProvider& clock)
     -> std::unique_ptr<PeerConnectionProvider> {
+  static std::once_flag logging;
+  std::call_once(logging, [] {
+    const char* home = std::getenv("HOME");
+    if (!home) return;
+    const std::string path =
+        std::string{home} +
+        "/Library/Logs/io.github.chiaki-ng.chiaki-ng.debug/webrtc.log";
+    static std::FILE* file = std::fopen(path.c_str(), "a");
+    if (!file) return;
+    static std::mutex writing;
+    rtc::InitLogger(rtc::LogLevel::Verbose,
+                    [](rtc::LogLevel, const std::string& message) {
+                      const std::lock_guard lock{writing};
+                      const auto now = std::chrono::system_clock::now();
+                      const auto seconds =
+                          std::chrono::system_clock::to_time_t(now);
+                      const auto millis =
+                          std::chrono::duration_cast<std::chrono::milliseconds>(
+                              now.time_since_epoch())
+                              .count() %
+                          1000;
+                      std::tm utc{};
+                      gmtime_r(&seconds, &utc);
+                      std::fprintf(file, "%02d:%02d:%02d.%03lld ", utc.tm_hour,
+                                   utc.tm_min, utc.tm_sec,
+                                   static_cast<long long>(millis));
+                      std::fputs(message.c_str(), file);
+                      std::fputc('\n', file);
+                      std::fflush(file);
+                    });
+  });
   return std::make_unique<DataChannelPeerConnectionProvider>(threading, clock);
 }
 

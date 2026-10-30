@@ -16,9 +16,6 @@ using Reply = RestRig::Reply;
 
 class RtcBridgeRest : public ::testing::Test {
  protected:
-  static constexpr std::string_view asm_url =
-      "https://asm.np.community.playstation.net/asm/v1/apps/me/baseUrls/"
-      "rtcBridge";
   static constexpr std::string_view base =
       "https://rtc.example.playstation.net/api/rtcBridge";
 
@@ -28,17 +25,11 @@ class RtcBridgeRest : public ::testing::Test {
   RtcBridge rtc{rig.http, RestRig::bearer()};
 };
 
-TEST_F(RtcBridgeRest, FindsTheBaseUrl) {
-  rig.fake.on(
-      "GET", std::string{asm_url},
-      {Reply{200,
-             R"({"url":"https://rtc.example.playstation.net/api/rtcBridge/"})"},
-       Reply{200, R"({"url":"http://plain"})"}, Reply{200, "{}"}});
+TEST_F(RtcBridgeRest, ReachesTheBridgeThroughThePublicApiHost) {
   const auto found = rtc.base_url();
   ASSERT_TRUE(found);
-  EXPECT_EQ(*found, base);
-  EXPECT_FALSE(rtc.base_url());
-  EXPECT_FALSE(rtc.base_url());
+  EXPECT_EQ(*found, "https://m.np.playstation.com/api/rtcBridge");
+  EXPECT_TRUE(rig.fake.seen.empty());
 }
 
 TEST_F(RtcBridgeRest, CreatesABridge) {

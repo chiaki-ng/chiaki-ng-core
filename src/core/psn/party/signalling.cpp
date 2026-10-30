@@ -18,6 +18,7 @@ struct Signalling::User {
 struct Signalling::Media {
   User user;
   std::vector<MediaRecord> media_records;
+  std::vector<std::string_view> msids;
 };
 
 struct Signalling::Peer {
@@ -41,11 +42,24 @@ struct Signalling::Fallback {
   std::int32_t p2p_error_code{bridge_fallback_code};
 };
 
+struct Signalling::Sdp {
+  User from;
+  std::int64_t global_seq_num{};
+  std::vector<Media> medias;
+  std::string_view sdp;
+  std::string_view sdp_sequence_number{"1"};
+  User to;
+  std::string_view type;
+  std::vector<User> users;
+};
+
 struct Signalling::Incoming {
   struct ReadUser {
     ps::Tolerant<ps::LenientNumber<std::uint64_t>> account_id;
     ps::Tolerant<ps::LenientNumber<std::int32_t>> platform;
   };
+  ps::Text sdp;
+  ps::Tolerant<ReadUser> from;
   struct ReadPeer {
     ps::Text peer_id;
     ps::Text bridge_peer_id;
@@ -75,14 +89,40 @@ auto Signalling::user_table(std::string_view peer_id,
   if (!bridge_peer_id.empty()) table.peer.bridge_peer_id = bridge_peer_id;
   if (media)
     table.peer.medias =
-        std::vector<Media>{{.user = named, .media_records = {*media}}};
+        std::vector<Media>{{.user = named,
+                            .media_records = {*media},
+                            .msids = {media->mid.empty()
+                                          ? std::string_view{}
+                                          : peer_id}}};
   auto written = ps::write<ps::body_options>(table);
   return written ? std::string{written->view()} : std::string{};
 }
 
-auto Signalling::bridge_fallback(std::int32_t retry_count) -> std::string {
-  auto written = ps::write(
-      Fallback{.global_seq_num = ++sequence_, .retry_count = retry_count});
+auto Signalling::bridge_fallback(std::int32_t retry_count, std::int32_t code)
+    -> std::string {
+  auto written = ps::write(Fallback{.global_seq_num = ++sequence_,
+                                    .retry_count = retry_count,
+                                    .p2p_error_code = code});
+  return written ? std::string{written->view()} : std::string{};
+}
+
+auto Signalling::sdp_exchange(SdpKind kind, PartyMember from, PartyMember to,
+                              std::string_view sdp) -> std::string {
+  const User sender{.account_id = std::to_string(from.account_id),
+                    .platform = from.platform};
+  const Sdp message{
+      .from = sender,
+      .global_seq_num = ++sequence_,
+      .medias = {{.user = sender,
+                  .media_records = {{.mid = "0",
+                                     .media_identifier = "voice_chat"}},
+                  .msids = {"0"}}},
+      .sdp = sdp,
+      .to = {.account_id = std::to_string(to.account_id),
+             .platform = to.platform},
+      .type = kind == SdpKind::offer ? "offer" : "answer",
+      .users = {sender}};
+  auto written = ps::write<ps::body_options>(message);
   return written ? std::string{written->view()} : std::string{};
 }
 
@@ -95,6 +135,16 @@ auto Signalling::read(std::string_view text)
     return BridgeFallback{.retry_count = message->retry_count
                                              ? message->retry_count->value()
                                              : 0};
+  if (type == "offer" || type == "answer") {
+    if (message->sdp.view().empty() || !message->from ||
+        !message->from->account_id || !message->from->platform)
+      return std::nullopt;
+    return SdpExchange{
+        .kind = type == "offer" ? SdpKind::offer : SdpKind::answer,
+        .sdp = std::string{message->sdp.view()},
+        .from = {.account_id = message->from->account_id->value(),
+                 .platform = message->from->platform->value()}};
+  }
   if (type == "start_reconnection")
     return StartReconnection{.retry_count = message->retry_count
                                                 ? message->retry_count->value()

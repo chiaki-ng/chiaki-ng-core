@@ -92,7 +92,7 @@ struct Offerer {
   Offerer() {
     rtc::Description::Audio media{"0", rtc::Description::Direction::SendRecv};
     media.addOpusCodec(opus_type);
-    media.addSSRC(offerer_ssrc, "offerer");
+    media.addSSRC(offerer_ssrc, "offerer", "theirs", "their-track");
     track = peer->addTrack(media);
     auto config = std::make_shared<rtc::RtpPacketizationConfig>(
         offerer_ssrc, "offerer", opus_type, 48000);
@@ -167,6 +167,8 @@ TEST(PeerConnection, AnswersAnOfferAndCarriesAudioAndMessages) {
   const auto answer = wait_for<pf::PeerAnswerReady>(connection);
   EXPECT_NE(answer.sdp.find("a=ssrc:" + std::to_string(line.ssrc)),
             std::string::npos);
+  // Only this host's track id: a peer refuses a section that names two.
+  EXPECT_EQ(answer.sdp.find("their-track"), std::string::npos);
   offerer.peer->setRemoteDescription(rtc::Description(answer.sdp, "answer"));
   wait_connected(connection);
 
@@ -205,14 +207,14 @@ TEST(PeerConnection, AnswersAnOfferAndCarriesAudioAndMessages) {
   const auto reply = bytes("voice");
   const auto deadline = now() + std::chrono::seconds{10};
   while (!offerer.got_audio && now() < deadline) {
-    const auto sent = connection.send_audio("0", reply, 1920);
+    const auto sent = connection.send_audio("0", reply, 1920, 0x7F);
     EXPECT_TRUE(sent || sent.error() == pf::PeerConnectionError::invalid_state);
     sleeper.sleep_for(std::chrono::milliseconds{20});
   }
   ASSERT_TRUE(offerer.got_audio);
   EXPECT_EQ(offerer.audio_ssrc, line.ssrc);
   EXPECT_EQ(offerer.audio, reply);
-  EXPECT_EQ(connection.send_audio("9", reply, 0).error(),
+  EXPECT_EQ(connection.send_audio("9", reply, 0, 0x7F).error(),
             pf::PeerConnectionError::invalid_argument);
 
   rtc::Description::Audio second{"2", rtc::Description::Direction::SendOnly};
@@ -246,6 +248,73 @@ TEST(PeerConnection, AnswersAnOfferAndCarriesAudioAndMessages) {
   static_cast<void>(closed);
   EXPECT_EQ(connection.send_message(channel.stream, reply, true).error(),
             pf::PeerConnectionError::invalid_argument);
+}
+
+TEST(PeerConnection, OffersAndCarriesAudioAndMessages) {
+  auto provider = pf::make_peer_connection_provider(threading, steady);
+  ASSERT_TRUE(provider);
+  auto offering = provider->open(pf::PeerConnectionProfile{.media_name = "a"});
+  auto answering = provider->open(pf::PeerConnectionProfile{.media_name = "b"});
+  ASSERT_TRUE(offering && answering);
+  auto& offerer = **offering;
+  auto& answerer = **answering;
+
+  EXPECT_EQ(offerer.offer(pf::PeerOfferLine{}).error(),
+            pf::PeerConnectionError::invalid_argument);
+  const auto line = offerer.offer(pf::PeerOfferLine{
+      .payload_type = 96, .clock_rate = 16000, .channel_label = "me_0"});
+  ASSERT_TRUE(line);
+  EXPECT_EQ(line->mid, "0");
+  EXPECT_EQ(line->direction, pf::PeerMediaDirection::send_receive);
+  EXPECT_NE(line->ssrc, 0U);
+  EXPECT_EQ(offerer.offer(pf::PeerOfferLine{.channel_label = "x"}).error(),
+            pf::PeerConnectionError::invalid_state);
+  const auto offer = wait_for<pf::PeerOfferReady>(offerer);
+  EXPECT_NE(offer.sdp.find("opus/16000/2"), std::string::npos);
+  EXPECT_NE(offer.sdp.find("ssrc-audio-level"), std::string::npos);
+  EXPECT_NE(offer.sdp.find("m=application"), std::string::npos);
+  EXPECT_NE(offer.sdp.find("a=candidate:"), std::string::npos);
+
+  const auto answered = answerer.answer(offer.sdp);
+  ASSERT_TRUE(answered);
+  ASSERT_EQ(answered->size(), 1U);
+  EXPECT_EQ(answered->front().payload_type, 96);
+  EXPECT_EQ(answered->front().clock_rate, 16000U);
+  const auto answer = wait_for<pf::PeerAnswerReady>(answerer);
+  ASSERT_TRUE(offerer.accept_answer(answer.sdp));
+  EXPECT_EQ(offerer.accept_answer(answer.sdp).error(),
+            pf::PeerConnectionError::invalid_state);
+  wait_connected(offerer);
+  wait_connected(answerer);
+
+  const auto theirs = wait_for<pf::PeerChannelOpened>(answerer);
+  EXPECT_EQ(theirs.label, "me_0");
+  EXPECT_EQ(theirs.stream % 2, 1);
+  const auto ours = wait_for<pf::PeerChannelOpened>(offerer);
+  EXPECT_EQ(ours.stream, theirs.stream);
+  const auto more = offerer.open_channel("me_1", "");
+  ASSERT_TRUE(more);
+  EXPECT_EQ(*more % 2, 1);
+  EXPECT_NE(*more, ours.stream);
+  EXPECT_TRUE(offerer.send_message(ours.stream, bytes("hello"), false));
+  const auto received = wait_for<pf::PeerChannelMessage>(answerer);
+  EXPECT_EQ(received.data, bytes("hello"));
+
+  const auto voice = bytes("voice");
+  const auto deadline = now() + std::chrono::seconds{10};
+  std::optional<pf::PeerMediaPacket> heard;
+  while (!heard && now() < deadline) {
+    const auto sent = offerer.send_audio("0", voice, 960, 0x7F);
+    EXPECT_TRUE(sent || sent.error() == pf::PeerConnectionError::invalid_state);
+    auto event = answerer.next_event({}, std::chrono::milliseconds{20});
+    if (event && *event)
+      if (auto* packet = std::get_if<pf::PeerMediaPacket>(&**event))
+        heard = std::move(*packet);
+  }
+  ASSERT_TRUE(heard);
+  EXPECT_EQ(heard->ssrc, line->ssrc);
+  EXPECT_EQ(heard->payload_type, 96);
+  EXPECT_EQ(heard->payload, voice);
 }
 
 TEST(PeerConnection, RefusesBadProfilesAndOffers) {

@@ -25,8 +25,21 @@ struct BridgeControl::OfferData {
 };
 
 struct BridgeControl::Envelope {
+  struct Channel {
+    using keys = ps::CamelCaseKeys;
+    ps::Tolerant<ps::LenientNumber<std::uint16_t>> sid;
+    ps::Text label;
+    ps::Tolerant<ps::LenientNumber<std::uint8_t>> channel_type;
+    ps::Tolerant<ps::LenientNumber<std::uint32_t>> reliability_parameter;
+  };
+  struct Peer {
+    using keys = ps::CamelCaseKeys;
+    ps::Text peer_id;
+    ps::Tolerant<Channel> data_channel;
+  };
   struct Payload {
     ps::Tolerant<OfferData> offer;
+    ps::Tolerant<Peer> peer;
   };
   ps::Text category;
   ps::Text type;
@@ -143,6 +156,22 @@ auto BridgeControl::read(std::string_view text)
   if (envelope->payload && envelope->payload->offer &&
       !envelope->payload->offer->sdp.view().empty())
     event.offer = converted(*envelope->payload->offer);
+  if (envelope->payload && envelope->payload->peer &&
+      envelope->payload->peer->data_channel &&
+      envelope->payload->peer->data_channel->sid) {
+    const auto& peer = *envelope->payload->peer;
+    const auto& channel = *peer.data_channel;
+    event.data_channel = BridgeDataChannel{
+        .peer_id = std::string{peer.peer_id.view()},
+        .stream = channel.sid->value(),
+        .label = std::string{channel.label.view()},
+        .channel_type = channel.channel_type
+                            ? channel.channel_type->value()
+                            : std::uint8_t{},
+        .reliability = channel.reliability_parameter
+                           ? channel.reliability_parameter->value()
+                           : std::uint32_t{}};
+  }
   return event;
 }
 

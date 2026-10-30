@@ -12,10 +12,6 @@ namespace libchiaking::psn::rest {
 
 namespace ps = json::ps;
 
-struct RtcBridge::BaseUrls {
-  ps::Tolerant<std::string> url;
-};
-
 struct RtcBridge::Created {
   struct Bridge {
     using keys = ps::CamelCaseKeys;
@@ -82,18 +78,7 @@ auto RtcBridge::send(const net::http::Endpoint& endpoint, std::string url,
 }
 
 auto RtcBridge::base_url() -> Expected<std::string, BaseUrlError> {
-  net::http::Request request{base_url_endpoint,
-                             net::http::Query{std::string{base_urls}}};
-  request.authorize(token_).header("Accept", "application/json");
-  auto reply = BaseUrlError::checked_reply<BaseUrls>(
-      client_.send(std::move(request)), token_.view());
-  if (!reply) return unexpected(std::move(reply.error()));
-  if (!reply->url) return unexpected(BaseUrlError{bad_reply::InvalidSchema{}});
-  std::string url{text::trim(*reply->url)};
-  if (!url.starts_with("https://"))
-    return unexpected(BaseUrlError{bad_reply::InvalidUrl{}});
-  while (url.ends_with('/')) url.pop_back();
-  return url;
+  return std::string{public_base};
 }
 
 auto RtcBridge::create(std::string_view base)

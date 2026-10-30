@@ -14,7 +14,8 @@ namespace libchiaking::psn::party {
 auto MemberData::encoded() const -> std::optional<std::string> {
   std::array<std::string, slot_count> slots{};
   const auto flag = [](bool on) { return std::string{on ? "1" : "0"}; };
-  slots[talking_slot] = flag(talking);
+  // EXPERIMENT: the PS App writes "1" here from the moment it joins.
+  slots[talking_slot] = flag(true);
   slots[bridge_only_slot] = flag(bridge_only);
   if (version)
     slots[version_slot] =

@@ -246,7 +246,8 @@ TEST_F(PartyCodecs, WritesAndReadsSignalling) {
           R"(","bridge_peer_id":"bp-1","miranda_signaling_version":2,)"
           R"("users":[{"account_id":"1234567890123456789","platform":100001}],)"
           R"("medias":[{"user":{"account_id":"1234567890123456789","platform":100001},)"
-          R"("media_records":[{"mid":"0","media_identifier":"t_CELT/40"}]}]}})");
+          R"("media_records":[{"mid":"0","media_identifier":"t_CELT/40"}],)"
+          R"("msids":[")" + peer + R"("]}]}})");
   const auto bare = signalling.user_table(peer, "", mobile, std::nullopt);
   EXPECT_EQ(bare.find("bridge_peer_id"), std::string::npos);
   EXPECT_EQ(bare.find("medias"), std::string::npos);
@@ -274,6 +275,36 @@ TEST_F(PartyCodecs, WritesAndReadsSignalling) {
   EXPECT_FALSE(Signalling::read(R"({"type":"offer","sdp":"x"})"));
   EXPECT_FALSE(Signalling::read(R"({"type":"user_table_updated","peer":{}})"));
   EXPECT_FALSE(Signalling::read("not json"));
+}
+
+TEST_F(PartyCodecs, WritesAndReadsDirectOffers) {
+  Signalling signalling;
+  const PartyMember other{.account_id = 42,
+                          .platform = party_platform_mobile_app};
+  const auto offer = signalling.sdp_exchange(SdpKind::offer, mobile, other,
+                                             "v=0\r\ns=-\r\n");
+  EXPECT_EQ(
+      offer,
+      R"({"from":{"account_id":"1234567890123456789","platform":100001},)"
+      R"("global_seq_num":1,)"
+      R"("medias":[{"user":{"account_id":"1234567890123456789","platform":100001},)"
+      R"("media_records":[{"mid":"0","media_identifier":"voice_chat"}],"msids":["0"]}],)"
+      R"("sdp":"v=0\r\ns=-\r\n","sdp_sequence_number":"1",)"
+      R"("to":{"account_id":"42","platform":100001},"type":"offer",)"
+      R"("users":[{"account_id":"1234567890123456789","platform":100001}]})");
+  const auto read = Signalling::read(offer);
+  ASSERT_TRUE(read);
+  const auto& exchange = std::get<SdpExchange>(*read);
+  EXPECT_EQ(exchange.kind, SdpKind::offer);
+  EXPECT_EQ(exchange.sdp, "v=0\r\ns=-\r\n");
+  EXPECT_TRUE(exchange.from == mobile);
+  const auto answer = Signalling::read(
+      signalling.sdp_exchange(SdpKind::answer, other, mobile, "v=0\r\n"));
+  ASSERT_TRUE(answer);
+  EXPECT_EQ(std::get<SdpExchange>(*answer).kind, SdpKind::answer);
+  EXPECT_NE(signalling.bridge_fallback(0, Signalling::unanswered_offer_code)
+                .find(R"("p2p_error_code":-2123525363)"),
+            std::string::npos);
 }
 
 }  // namespace

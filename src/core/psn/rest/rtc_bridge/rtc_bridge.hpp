@@ -36,17 +36,16 @@ struct BridgeSeatOffer {
 /// @brief Talks to the voice bridge service, signed with the app token as the
 /// mobile app signs it.
 ///
-/// The service's base URL comes from the application server map, looked up
-/// once by base_url(). Every request sends `X-PSN-RTC-TITLE-ID`; taking a
+/// The service's base URL comes from base_url(). Every request sends `X-PSN-RTC-TITLE-ID`; taking a
 /// seat also sends the bridge's `X-PSN-BRIDGE-TOKEN`, and
 /// answering and leaving do not. Holds a
 /// reference to the HTTP client, which must outlive it, and the token. Each
 /// call blocks for one round trip. Not for concurrent use.
 class RtcBridge {
  public:
-  /// @brief The failure of base_url().
-  using BaseUrlError = Error<bad_reply::InvalidJson, bad_reply::InvalidSchema,
-                             bad_reply::InvalidUrl>;
+  /// @brief The failure of base_url(), which sends nothing and never
+  /// fails.
+  using BaseUrlError = Error<>;
   /// @brief The failure of create().
   using CreateError = Error<bad_reply::InvalidJson, bad_reply::InvalidSchema>;
   /// @brief The failure of take_seat() and renew_offer().
@@ -65,16 +64,13 @@ class RtcBridge {
   /// @param token The app token.
   RtcBridge(net::http::Client& client, auth::BearerToken token) noexcept;
 
-  /// @brief Finds where the bridge service lives for this user.
+  /// @brief Where the bridge service lives.
   ///
-  /// GET
-  /// `https://asm.np.community.playstation.net/asm/v1/apps/me/baseUrls/rtcBridge`.
+  /// The service is reached at `https://m.np.playstation.com/api/rtcBridge`;
+  /// the application server map names it only for an address that is not
+  /// served outside PSN. Sends nothing.
   ///
   /// @return The base URL without a trailing `/`.
-  /// @retval bad_reply::InvalidSchema The reply has no `url`.
-  /// @retval bad_reply::InvalidUrl The URL is not HTTPS.
-  /// @retval Error A transport failure, an error status or an unreadable
-  ///     reply.
   [[nodiscard]] auto base_url() -> Expected<std::string, BaseUrlError>;
   /// @brief Creates a bridge.
   ///
@@ -149,10 +145,9 @@ class RtcBridge {
       -> Expected<void, SendError>;
 
  private:
-  /// @brief Where the base URL is looked up.
-  static constexpr std::string_view base_urls =
-      "https://asm.np.community.playstation.net/asm/v1/apps/me/baseUrls/"
-      "rtcBridge";
+  /// @brief Where the bridge service is reached from outside PSN.
+  static constexpr std::string_view public_base =
+      "https://m.np.playstation.com/api/rtcBridge";
   /// @brief The content type every body is sent with.
   static constexpr std::string_view content_type = "application/json";
   /// @brief The seat request's body.
@@ -161,10 +156,6 @@ class RtcBridge {
       R"("bitrate":40,"channels":1,"ptime":40,"samplingRates":[16000]}]},)"
       R"("application":{"isRequired":true}}})";
 
-  /// @brief The base URL lookup.
-  static constexpr net::http::Endpoint base_url_endpoint{
-      .label = "psn.rtc_bridge.base_url",
-  };
   /// @brief The bridge creation.
   static constexpr net::http::Endpoint create_endpoint{
       .label = "psn.rtc_bridge.create",
@@ -192,8 +183,6 @@ class RtcBridge {
       .method = net::http::Method::delete_,
   };
 
-  /// @brief The base URL reply.
-  struct BaseUrls;
   /// @brief The creation reply.
   struct Created;
   /// @brief An offer object.

@@ -42,12 +42,31 @@ struct BridgeReply {
   std::string code;
 };
 
+/// @brief A data channel another seat opened towards this one through the
+/// bridge, which this side opens on the same stream. Plain data.
+struct BridgeDataChannel {
+  /// @brief The seat that opened it.
+  std::string peer_id;
+  /// @brief The SCTP stream it travels on.
+  std::uint16_t stream{};
+  /// @brief Its label.
+  std::string label;
+  /// @brief Its channel type, as a data channel open message numbers it:
+  /// bit 0x80 unordered, low bits 0 reliable, 1 limited retransmits, 2
+  /// limited lifetime.
+  std::uint8_t channel_type{};
+  /// @brief The retransmit count or lifetime in milliseconds its type limits.
+  std::uint32_t reliability{};
+};
+
 /// @brief Something the bridge announces on its own. Plain data.
 struct BridgeEvent {
   /// @brief The event's type, such as `peerCreated` or `bridgeDeleted`.
   std::string type;
   /// @brief The new offer of an `offerUpdated` event that carries one.
   std::optional<BridgeOffer> offer;
+  /// @brief The channel of a `dataChannelCreated` event.
+  std::optional<BridgeDataChannel> data_channel;
 };
 
 /// @brief Anything read from the `bridge` channel.

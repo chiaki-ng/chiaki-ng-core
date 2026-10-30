@@ -60,7 +60,7 @@ TEST_F(PartySessionsRest, JoinsWithVoiceAndMemberData) {
 }
 
 TEST_F(PartySessionsRest, ReadsMembersAndBridge) {
-  rig.fake.on("GET", std::string{base} + "?view=v2",
+  rig.fake.on("GET", std::string{base} + "?view=v3",
               {Reply{200, R"({"v2PartySessions":[
                 {"sessionId":"other","members":[]},
                 {"sessionId":"party-1","members":[
@@ -84,8 +84,23 @@ TEST_F(PartySessionsRest, ReadsMembersAndBridge) {
             "party-1");
 }
 
-TEST_F(PartySessionsRest, ReadsNothingWhenThePartyIsGone) {
+TEST_F(PartySessionsRest, ReadsTheBridgeFromTheOlderView) {
+  rig.fake.on("GET", std::string{base} + "?view=v3",
+              {Reply{200, R"({"v2PartySessions":[{"sessionId":"party-1",
+                "members":[{"accountId":"42","platform":"PS5"}],"bridges":[]}]})"}});
   rig.fake.on("GET", std::string{base} + "?view=v2",
+              {Reply{200, R"({"v2PartySessions":[{"sessionId":"party-1",
+                "bridges":[{"bridgeId":"b-1","bridgeToken":"t-1"}]}]})"}});
+  const auto snapshot = sessions.read(party, "en-GB");
+  ASSERT_TRUE(snapshot);
+  ASSERT_EQ(snapshot->members.size(), 1U);
+  EXPECT_TRUE(snapshot->members[0].member == console);
+  ASSERT_TRUE(snapshot->bridge);
+  EXPECT_EQ(snapshot->bridge->bridge_id, "b-1");
+}
+
+TEST_F(PartySessionsRest, ReadsNothingWhenThePartyIsGone) {
+  rig.fake.on("GET", std::string{base} + "?view=v3",
               {Reply{200, R"({"v2PartySessions":[]})"}});
   EXPECT_FALSE(sessions.read(party, "en-GB"));
 }

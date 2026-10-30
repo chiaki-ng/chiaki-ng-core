@@ -36,6 +36,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -75,6 +76,17 @@ class VoiceChat::Core {
     platform::SecureRandomProvider& random;
     /// @brief Receives log lines; may be null.
     platform::DiagnosticsProvider* log;
+    /// @brief EXPERIMENT: how long the direct path waits at each step.
+    struct DirectTimings {
+      /// @brief How long to wait for a member's own offer before offering
+      /// to them.
+      std::chrono::milliseconds offer_wait{std::chrono::seconds{5}};
+      /// @brief How long an interrupted direct connection may take to
+      /// recover before the member goes back to the bridge.
+      std::chrono::milliseconds recovery{std::chrono::seconds{5}};
+    };
+    /// @brief EXPERIMENT: the direct path's waits.
+    DirectTimings direct_timings{};
   };
 
   /// @brief The STUN server a party's members use.
@@ -194,7 +206,18 @@ class VoiceChat::Core {
     std::optional<std::chrono::microseconds> said_hello;
   };
 
-  /// @brief One voice the bridge forwards.
+  /// @brief A received audio packet and where it came from.
+  struct Arrival {
+    /// @brief The packet.
+    platform::PeerMediaPacket packet;
+    /// @brief The member whose direct connection carried it; zero when the
+    /// bridge forwarded it.
+    std::uint64_t direct_from{};
+    /// @brief The member's bridge seat when a direct connection carried it.
+    std::string seat;
+  };
+
+  /// @brief One voice the bridge or a direct connection carries.
   struct Voice {
     /// @brief Decodes the voice.
     media::AudioDecoder decoder;
@@ -329,8 +352,8 @@ class VoiceChat::Core {
   void play();
   /// @brief Hands a received audio packet to the audio thread.
   ///
-  /// @param packet The packet.
-  void receive_audio(platform::PeerMediaPacket packet);
+  /// @param arrival The packet and where it came from.
+  void receive_audio(Arrival arrival);
   /// @brief Moves the packets handed over into their voices' buffers.
   void absorb_arrivals();
   /// @brief Decodes a voice's due packets until a frame of samples is ready,
@@ -417,6 +440,9 @@ class VoiceChat::Core {
   std::optional<psn::rest::BridgeSeatOffer> seat_;
   /// @brief Whether the first answer reached the bridge.
   bool answered_{};
+  /// @brief The bridge's candidates from its first offer, held back until
+  /// the bridge has the answer so no check reaches it before it can reply.
+  std::vector<std::string> bridge_candidates_;
   /// @brief The connection to the bridge.
   std::unique_ptr<platform::PeerConnection> connection_;
   /// @brief The bridge channel.
@@ -445,16 +471,18 @@ class VoiceChat::Core {
   /// @brief The RTP timestamp of the next microphone frame.
   std::uint32_t timestamp_{};
   /// @brief Guards what the visit and audio threads share: the packets
-  /// handed over, the line seats, the sending line and the talking times.
+  /// handed over, the line seats, the sending line, the talking times and
+  /// the direct lines and seats.
   mutable platform::Mutex audio_mutex_;
   /// @brief Packets the visit thread received, for the audio thread.
-  containers::BoundedQueue<platform::PeerMediaPacket> arrived_;
+  containers::BoundedQueue<Arrival> arrived_;
   /// @brief Whether the audio thread is to stop.
   bool audio_stopping_{};
   /// @brief The audio thread.
   platform::Thread audio_thread_;
-  /// @brief The voices the bridge forwards, by SSRC.
-  std::map<std::uint32_t, Voice> voices_;
+  /// @brief The voices playing, by the direct member's account id (zero for
+  /// the bridge) and SSRC.
+  std::map<std::pair<std::uint64_t, std::uint32_t>, Voice> voices_;
   /// @brief Until when each seat shows as talking.
   std::map<std::string, std::chrono::microseconds> talking_until_;
   /// @brief Until when the user shows as talking.
@@ -464,6 +492,208 @@ class VoiceChat::Core {
   platform::Thread visit_thread_;
   /// @brief The push thread.
   platform::Thread push_thread_;
+  /// @brief EXPERIMENT: reads the party every 250 ms after joining.
+  platform::Thread watch_thread_;
+  /// @brief EXPERIMENT: the watch loop.
+  void watch_membership();
+  /// @brief EXPERIMENT: this side's RUDP state on one channel.
+  struct RudpState {
+    /// @brief This side's counter.
+    std::uint16_t counter{};
+    /// @brief This side's 12-byte handshake.
+    std::array<std::byte, 12> handshake{};
+    /// @brief Whether the handshake completed.
+    bool established{};
+    /// @brief Whether the member's init arrived.
+    bool their_init{};
+    /// @brief The member's counter from its init.
+    std::uint16_t their_counter{};
+    /// @brief Whether this side sent its init.
+    bool sent_init{};
+  };
+  /// @brief EXPERIMENT: microphone level over the last second.
+  std::int32_t mic_peak_{};
+  /// @brief EXPERIMENT: microphone blocks in the last second.
+  int mic_blocks_{};
+  /// @brief EXPERIMENT: encoded bytes in the last second.
+  std::size_t mic_bytes_{};
+  /// @brief EXPERIMENT: the RUDP channel to each member's seat.
+  std::map<std::string, std::uint16_t> rudp_streams_;
+  /// @brief Whether the party push connection was tried, so the join can
+  /// follow it. Guarded by mutex_.
+  bool push_ready_{};
+  /// @brief EXPERIMENT: whether customData3 was written.
+  bool presence_published_{};
+  /// @brief EXPERIMENT: writes customData3 as the PS App does.
+  void publish_presence();
+  /// @brief EXPERIMENT: this side's device id as the party lists it.
+  std::string device_peer_id_;
+  /// @brief EXPERIMENT: whether a member's user table arrived.
+  bool members_have_table_{};
+  /// @brief EXPERIMENT: answers a member's RUDP handshake.
+  ///
+  /// @param connection The connection the channel is on.
+  /// @param states This side's RUDP state on the connection's channels.
+  /// @param stream The channel.
+  /// @param data The message.
+  /// @param greet_at_once Whether to send this side's init as soon as the
+  ///     member's arrives, as on a direct connection, rather than once user
+  ///     tables are exchanged.
+  /// @return Whether it was an RUDP packet.
+  auto answer_rudp(platform::PeerConnection& connection,
+                   std::map<std::uint16_t, RudpState>& states,
+                   std::uint16_t stream, std::span<const std::byte> data,
+                   bool greet_at_once) -> bool;
+  /// @brief EXPERIMENT: the RUDP state of a channel, seeded on first use.
+  auto rudp_state(std::map<std::uint16_t, RudpState>& states,
+                  std::uint16_t stream) -> RudpState&;
+  /// @brief EXPERIMENT: sends one RUDP frame on a channel.
+  void send_rudp(platform::PeerConnection& connection, std::uint16_t stream,
+                 unsigned frame_type, std::vector<std::byte> payload,
+                 std::string_view what);
+  /// @brief EXPERIMENT: sends this side's RUDP init once the member's arrived.
+  void start_rudp(platform::PeerConnection& connection,
+                  std::map<std::uint16_t, RudpState>& states,
+                  std::uint16_t stream);
+  /// @brief EXPERIMENT: this side's RUDP state on each channel.
+  std::map<std::uint16_t, RudpState> rudp_;
+  /// @brief Opens a channel another seat set up through the bridge.
+  ///
+  /// @param channel The channel the bridge announced.
+  void open_member_channel(const psn::party::BridgeDataChannel& channel);
+
+  /// @brief EXPERIMENT: where the direct path to one member stands.
+  enum class DirectStage : std::uint8_t {
+    /// @brief Offering or answering; the member is still heard through the
+    /// bridge.
+    connecting,
+    /// @brief ICE and DTLS completed. Once the member's audio arrives on a
+    /// connection with a line of the user's, the member is heard on the
+    /// direct line only and left out of the bridge exchange.
+    connected,
+    /// @brief The connection lost ICE after connecting; the member is heard
+    /// through the bridge again until it recovers or the recovery wait ends.
+    interrupted,
+    /// @brief No direct connection; the member is heard through the bridge.
+    bridged,
+  };
+
+  /// @brief EXPERIMENT: the direct path to one member, beside the bridge.
+  struct DirectLink {
+    /// @brief The member.
+    psn::party::PartyMember member;
+    /// @brief The connection; null once dropped. Shared with the audio thread
+    /// while it sends.
+    std::shared_ptr<platform::PeerConnection> connection;
+    /// @brief The line the user's audio goes out on.
+    std::optional<platform::PeerAudioLine> line;
+    /// @brief Whether this side made the offer.
+    bool offering{};
+    /// @brief Where the path stands.
+    DirectStage stage{DirectStage::bridged};
+    /// @brief When the attempt started.
+    std::chrono::microseconds started{};
+    /// @brief When the connection was interrupted, while it is.
+    std::chrono::microseconds interrupted_at{};
+    /// @brief Whether the member's audio arrived on this connection.
+    bool heard{};
+    /// @brief The attempt count both sides repeat in topology messages: the
+    /// current attempt's while one runs, the next one's after falling back.
+    /// A topology message with a lower count is stale and ignored; a higher
+    /// one is adopted.
+    std::int32_t retry_count{};
+    /// @brief RTP packets received.
+    std::size_t media_packets{};
+    /// @brief This side's RUDP state on the connection's channels.
+    std::map<std::uint16_t, RudpState> rudp;
+  };
+  /// @brief EXPERIMENT: how long a direct attempt may take to connect.
+  static constexpr std::chrono::seconds direct_deadline{18};
+  /// @brief EXPERIMENT: when each member was first seen without a direct
+  /// connection, by account id.
+  std::map<std::uint64_t, std::chrono::microseconds> direct_seen_;
+  /// @brief EXPERIMENT: the connected direct lines the microphone also goes
+  /// out on. Guarded by audio_mutex_.
+  std::vector<std::pair<std::shared_ptr<platform::PeerConnection>,
+                        platform::PeerAudioLine>>
+      direct_senders_;
+  /// @brief EXPERIMENT: the bridge seats of members connected directly, whose
+  /// bridge audio is not played. Guarded by audio_mutex_.
+  std::set<std::string> direct_seats_;
+  /// @brief EXPERIMENT: hands the audio thread the connected direct lines and
+  /// the bridge seats they replace.
+  void refresh_direct_senders();
+  /// @brief EXPERIMENT: whether a link carries its member's audio both ways,
+  /// so the bridge is not to.
+  ///
+  /// @param link The link.
+  /// @return True while connected with a line of the user's and the
+  ///     member's audio arrived on it.
+  static auto carries(const DirectLink& link) -> bool;
+  /// @brief EXPERIMENT: whether a member is heard directly.
+  ///
+  /// @param account_id The member.
+  /// @return True while their link carries them.
+  auto connected_directly(std::uint64_t account_id) const -> bool;
+  /// @brief EXPERIMENT: the lowest attempt count a member's topology message
+  /// may carry to be acted on.
+  ///
+  /// @param account_id The member.
+  /// @return Their path's count, or zero before any attempt.
+  auto expected_retry_count(std::uint64_t account_id) const -> std::int32_t;
+  /// @brief EXPERIMENT: the members' seats on the user's bridge.
+  struct BridgeSeats {
+    /// @brief Every known seat, for the member channels.
+    std::vector<std::string> all;
+    /// @brief The seats the bridge is to exchange audio with: those of
+    /// members not heard directly.
+    std::vector<std::string> exchanged;
+  };
+  /// @brief EXPERIMENT: works out the members' seats on the user's bridge.
+  ///
+  /// @return The seats.
+  auto bridge_seats() const -> BridgeSeats;
+  /// @brief EXPERIMENT: hands the audio thread the direct lines and seats and
+  /// sends the bridge the seats to exchange with, without reading the party.
+  void resend_exchange();
+  /// @brief EXPERIMENT: direct connections, by account id. An entry stays
+  /// after its connection is dropped, so a member is offered to once until
+  /// they ask to reconnect.
+  std::map<std::uint64_t, DirectLink> directs_;
+  /// @brief EXPERIMENT: starts a direct connection by offering.
+  ///
+  /// @param member The member.
+  /// @param retry_count The attempt count.
+  void offer_direct(const psn::party::PartyMember& member,
+                    std::int32_t retry_count);
+  /// @brief EXPERIMENT: answers a member's direct offer.
+  ///
+  /// @param offer The offer.
+  void answer_direct(const psn::party::SdpExchange& offer);
+  /// @brief EXPERIMENT: handles each direct connection's events and drops
+  /// those that missed their deadline.
+  void poll_directs();
+  /// @brief EXPERIMENT: handles one direct connection event.
+  ///
+  /// @param link The connection.
+  /// @param event The event.
+  void handle_direct(DirectLink& link, platform::PeerEvent event);
+  /// @brief EXPERIMENT: closes a direct connection and goes back to the
+  /// bridge for the member, resending the bridge exchange when the link
+  /// carried them.
+  ///
+  /// @param link The connection.
+  /// @param why Logged.
+  /// @param fallback_code When set, tells the member to use the bridge with
+  ///     this failure code and moves the path to its next attempt count.
+  void drop_direct(DirectLink& link, std::string_view why,
+                   std::optional<std::int32_t> fallback_code);
+  /// @brief EXPERIMENT: tells a member to use the bridge with the path's
+  /// attempt count, then moves the path to its next count.
+  ///
+  /// @param link The path.
+  /// @param code The failure code.
+  void send_bridge_fallback(DirectLink& link, std::int32_t code);
 };
 
 }  // namespace libchiaking::party

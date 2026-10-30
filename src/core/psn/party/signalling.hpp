@@ -51,9 +51,27 @@ struct StartReconnection {
   std::int32_t retry_count{};
 };
 
+/// @brief Which half of a direct connection's negotiation an SDP message is.
+enum class SdpKind : std::uint8_t {
+  /// @brief The side that starts the connection.
+  offer,
+  /// @brief The reply to an offer.
+  answer,
+};
+
+/// @brief A member's offer or answer for a direct connection. Plain data.
+struct SdpExchange {
+  /// @brief Offer or answer.
+  SdpKind kind{SdpKind::offer};
+  /// @brief The session description, with every candidate in it.
+  std::string sdp;
+  /// @brief The sender.
+  PartyMember from;
+};
+
 /// @brief Any signalling message read from another member.
 using SignallingMessage =
-    std::variant<UserTable, BridgeFallback, StartReconnection>;
+    std::variant<UserTable, BridgeFallback, StartReconnection, SdpExchange>;
 
 /// @brief Writes this member's signalling messages and reads other members'.
 ///
@@ -68,6 +86,9 @@ class Signalling {
   /// @brief The P2P failure code reported when falling back to the bridge.
   static constexpr std::int32_t bridge_fallback_code =
       static_cast<std::int32_t>(0x816d940eU);
+  /// @brief The P2P failure code reported when an offer went unanswered.
+  static constexpr std::int32_t unanswered_offer_code =
+      static_cast<std::int32_t>(0x816d930dU);
 
   /// @brief Spells a peer id as the party core does.
   ///
@@ -92,7 +113,23 @@ class Signalling {
   ///
   /// @param retry_count The other member's attempt count, repeated.
   /// @return The JSON text.
-  [[nodiscard]] auto bridge_fallback(std::int32_t retry_count) -> std::string;
+  [[nodiscard]] auto bridge_fallback(
+      std::int32_t retry_count, std::int32_t code = bridge_fallback_code)
+      -> std::string;
+
+  /// @brief Writes an offer or answer for a direct connection.
+  ///
+  /// The sender's voice is named `voice_chat` on line `0` with stream id
+  /// `0`, as the description's single audio line.
+  ///
+  /// @param kind Offer or answer.
+  /// @param from This member.
+  /// @param to The member it is for.
+  /// @param sdp The session description.
+  /// @return The JSON text.
+  [[nodiscard]] auto sdp_exchange(SdpKind kind, PartyMember from,
+                                  PartyMember to, std::string_view sdp)
+      -> std::string;
 
   /// @brief Reads another member's message.
   ///
@@ -113,6 +150,8 @@ class Signalling {
   struct Table;
   /// @brief A bridge fallback as written.
   struct Fallback;
+  /// @brief An offer or answer as written.
+  struct Sdp;
   /// @brief The fields every message is read for.
   struct Incoming;
 

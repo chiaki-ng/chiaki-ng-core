@@ -70,7 +70,8 @@ class PartyCalls {
   /// @param push_context The push context id the party's events go to.
   /// @param custom_data4 The user's encoded party properties.
   /// @param language The locale to send.
-  /// @return Nothing once PSN added the user.
+  /// @return The platform PSN recorded for the user, empty when the reply
+  ///     names none.
   /// @retval Unanswered::Reason::signed_out The user is off PSN.
   /// @retval Unanswered::Reason Any failure of the renewal or the request.
   [[nodiscard]] auto party_join(net::http::Client& http,
@@ -78,7 +79,7 @@ class PartyCalls {
                                 std::string_view push_context,
                                 std::string_view custom_data4,
                                 std::string_view language)
-      -> Expected<void, Unanswered>;
+      -> Expected<std::string, Unanswered>;
   /// @brief Reads a party's members and bridge.
   ///
   /// @param http The client the requests are sent through.
@@ -90,6 +91,19 @@ class PartyCalls {
                                 std::string_view party_id,
                                 std::string_view language)
       -> Expected<psn::rest::PartySessionSnapshot, Unanswered>;
+  /// @brief Writes the user's party `customData3`.
+  ///
+  /// @param http The client the requests are sent through.
+  /// @param party_id The party.
+  /// @param custom_data3 The encoded value.
+  /// @param language The locale to send.
+  /// @return Nothing once PSN stored it.
+  /// @retval Unanswered The failures party_join() lists.
+  [[nodiscard]] auto party_update_presence(net::http::Client& http,
+                                           std::string_view party_id,
+                                           std::string_view custom_data3,
+                                           std::string_view language)
+      -> Expected<void, Unanswered>;
   /// @brief Replaces the user's party properties.
   ///
   /// @param http The client the requests are sent through.

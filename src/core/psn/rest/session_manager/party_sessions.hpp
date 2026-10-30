@@ -37,6 +37,10 @@ struct PartySessionMember {
   bool voice_chat{};
   /// @brief The member's `customData4`, still encoded; empty when unset.
   std::string custom_data4;
+  /// @brief The member's `customData3`, still encoded; empty when unset.
+  std::string custom_data3;
+  /// @brief The device the member joined from, as the party names it.
+  std::string device_unique_id;
 };
 
 /// @brief A party's bridge as the party read reports it. Plain data.
@@ -53,6 +57,9 @@ struct PartySessionSnapshot {
   std::vector<PartySessionMember> members;
   /// @brief The party's bridge, when it has one.
   std::optional<PartySessionBridge> bridge;
+  /// @brief Each listed member's platform as PSN named it, and whether it was
+  /// recognised.
+  std::vector<std::string> listed_platforms;
 };
 
 /// @brief Joins, reads and leaves a party and messages its members, signed
@@ -62,8 +69,8 @@ struct PartySessionSnapshot {
 /// Each call blocks for one round trip. Not for concurrent use.
 class PartySessions {
  public:
-  /// @brief The failure of join(), update_member(), publish_bridge(),
-  /// send_packet() and leave().
+  /// @brief The failure of the calls that send a change and read nothing
+  /// back.
   using SendError = Error<bad_request::InvalidMessage>;
   /// @brief The failure of read().
   using ReadError = Error<bad_request::InvalidMessage, bad_reply::InvalidJson,
@@ -88,7 +95,8 @@ class PartySessions {
   ///     to, a UUID the caller generated.
   /// @param custom_data4 The member properties, already encoded.
   /// @param language The locale to send.
-  /// @return Nothing once PSN added the user.
+  /// @return The platform PSN recorded for the user, empty when the reply
+  ///     names none.
   /// @retval bad_request::InvalidMessage The party id is not path safe or
   ///     the body could not be written.
   /// @retval Error A transport failure or an error status.
@@ -96,13 +104,14 @@ class PartySessions {
                           std::string_view push_context,
                           std::string_view custom_data4,
                           std::string_view language)
-      -> Expected<void, SendError>;
+      -> Expected<std::string, SendError>;
 
   /// @brief Reads a party's members and bridge.
   ///
-  /// GET `<session manager>/v2/partySessions?view=v2` with
+  /// GET `<session manager>/v2/partySessions?view=v3` with
   /// `X-PSN-SESSION-MANAGER-SESSION-IDS` naming the party; the reply lists
-  /// it in `v2PartySessions`.
+  /// it in `v2PartySessions` with its members. When that lists no bridge, a
+  /// second read with `view=v2` supplies it.
   ///
   /// @param party_id The party.
   /// @param language The locale to send.
@@ -112,6 +121,22 @@ class PartySessions {
   ///     reply.
   [[nodiscard]] auto read(std::string_view party_id, std::string_view language)
       -> Expected<PartySessionSnapshot, ReadError>;
+
+  /// @brief Writes the user's `customData3`: the party it is in and the
+  /// user, as `<party id>\n<account id, 21 digits>\n` in base64.
+  ///
+  /// PATCH `<session manager>/v2/partySessions/<party>/members/me` with
+  /// `{"customData3"}`.
+  ///
+  /// @param party_id The party.
+  /// @param custom_data3 The value, already encoded.
+  /// @param language The locale to send.
+  /// @return Nothing once PSN stored it.
+  /// @retval Error A transport failure or an error status.
+  [[nodiscard]] auto update_presence(std::string_view party_id,
+                                     std::string_view custom_data3,
+                                     std::string_view language)
+      -> Expected<void, SendError>;
 
   /// @brief Replaces the user's member properties.
   ///
@@ -252,12 +277,16 @@ class PartySessions {
   struct JoinBody;
   /// @brief The member update body.
   struct UpdateBody;
+  /// @brief The customData3 update body.
+  struct PresenceBody;
   /// @brief The bridge publication body.
   struct BridgeBody;
   /// @brief The custom message body.
   struct MessageBody;
   /// @brief The party read reply.
   struct ReadReply;
+  /// @brief The join reply.
+  struct JoinReply;
 
   /// @brief Sends a body and accepts only a 2xx reply.
   ///
@@ -270,6 +299,19 @@ class PartySessions {
   [[nodiscard]] auto send(const net::http::Endpoint& endpoint, std::string url,
                           SecretBytes body, std::string_view language)
       -> Expected<net::http::Response, SendError>;
+
+  /// @brief Reads the party in one view.
+  ///
+  /// @param party_id The party.
+  /// @param language The locale to send.
+  /// @param view The view; `v3` lists the members, `v2` the bridges.
+  /// @return The party as that view reports it.
+  /// @retval bad_reply::InvalidSchema The reply names no such party.
+  /// @retval Error A transport failure, an error status or an unreadable
+  ///     reply.
+  [[nodiscard]] auto read_view(std::string_view party_id,
+                               std::string_view language, std::string_view view)
+      -> Expected<PartySessionSnapshot, ReadError>;
 
   /// @brief Whether text can stand in a URL path segment unescaped.
   ///

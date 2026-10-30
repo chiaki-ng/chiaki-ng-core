@@ -92,6 +92,8 @@ struct PeerAudioLine {
   /// @brief SSRC this host sends with, or 0 when it does not send on the
   /// line.
   std::uint32_t ssrc{};
+  /// @brief The RTP clock rate the offer gave Opus on this line, in Hz.
+  std::uint32_t clock_rate{48000};
 };
 
 /// @brief The connection's transport state changed.
@@ -149,10 +151,29 @@ struct PeerMediaPacket {
   std::vector<std::byte> payload;
 };
 
+/// @brief ICE gathering finished and the full local offer is ready to send to
+/// the remote side.
+struct PeerOfferReady {
+  /// @brief The offer as SDP text, with every gathered candidate in it.
+  std::string sdp;
+};
+
+/// @brief The audio line PeerConnection::offer puts in its offer.
+struct PeerOfferLine {
+  /// @brief RTP payload type for Opus.
+  std::uint8_t payload_type{96};
+  /// @brief RTP clock rate for Opus, in Hz.
+  std::uint32_t clock_rate{48000};
+  /// @brief The label of the data channel that makes the offer carry an
+  /// application line.
+  std::string channel_label;
+};
+
 /// @brief Anything a PeerConnection reports, in the order it happened.
 using PeerEvent =
     std::variant<PeerStateChanged, PeerAnswerReady, PeerChannelOpened,
-                 PeerChannelMessage, PeerChannelClosed, PeerMediaPacket>;
+                 PeerChannelMessage, PeerChannelClosed, PeerMediaPacket,
+                 PeerOfferReady>;
 
 /// @brief One WebRTC connection to a single remote peer that made the offer.
 ///
@@ -177,6 +198,40 @@ class PeerConnection {
   /// @brief Not copy-assignable; a connection owns sockets and keys.
   auto operator=(const PeerConnection&) -> PeerConnection& = delete;
 
+  /// @brief Starts an offer from this side: one send-and-receive Opus audio
+  /// line and one data channel.
+  ///
+  /// ICE gathering starts at once and PeerOfferReady reports the finished
+  /// offer. Channels this side opens afterwards take odd stream ids, as the
+  /// side that answers the DTLS handshake does.
+  ///
+  /// @param line The audio line and the first channel's label.
+  /// @return The audio line as offered.
+  /// @retval PeerConnectionError::unsupported The backend cannot offer.
+  /// @retval PeerConnectionError::invalid_state The connection is closed or
+  ///     already negotiated.
+  /// @retval PeerConnectionError::internal The backend failed.
+  [[nodiscard]] virtual auto offer(const PeerOfferLine& line)
+      -> Expected<PeerAudioLine, PeerConnectionError> {
+    static_cast<void>(line);
+    return unexpected(PeerConnectionError::unsupported);
+  }
+
+  /// @brief Applies the remote answer to this side's offer.
+  ///
+  /// @param sdp The answer as SDP text.
+  /// @return Nothing on success.
+  /// @retval PeerConnectionError::unsupported The backend cannot offer.
+  /// @retval PeerConnectionError::invalid_state No offer was made, or the
+  ///     connection is closed.
+  /// @retval PeerConnectionError::invalid_description The answer could not
+  ///     be parsed or applied.
+  [[nodiscard]] virtual auto accept_answer(std::string_view sdp)
+      -> Expected<void, PeerConnectionError> {
+    static_cast<void>(sdp);
+    return unexpected(PeerConnectionError::unsupported);
+  }
+
   /// @brief Applies a remote offer and starts answering it.
   ///
   /// Every audio line in the offer that carries Opus is accepted; this host
@@ -194,6 +249,21 @@ class PeerConnection {
   /// @retval PeerConnectionError::internal The backend failed.
   [[nodiscard]] virtual auto answer(std::string_view sdp)
       -> Expected<std::vector<PeerAudioLine>, PeerConnectionError> = 0;
+  /// @brief Adds a candidate of the remote side after its offer.
+  ///
+  /// Checks toward it start at once. A host that sends an offer's candidates
+  /// only once the other side has its answer keeps its first checks from
+  /// arriving before it can answer them.
+  ///
+  /// @param candidate The candidate as an SDP `a=candidate:` line, with or
+  ///     without the `a=` prefix.
+  /// @return Nothing on success.
+  /// @retval PeerConnectionError::invalid_state No offer has been answered,
+  ///     or the connection is closed.
+  /// @retval PeerConnectionError::invalid_description The candidate could
+  ///     not be parsed.
+  [[nodiscard]] virtual auto add_candidate(std::string_view candidate)
+      -> Expected<void, PeerConnectionError> = 0;
   /// @brief Sends one encoded Opus frame on an audio line this host sends on.
   ///
   /// The backend wraps it in RTP with the line's payload type and SSRC,
@@ -202,6 +272,9 @@ class PeerConnection {
   /// @param mid Media identifier of the line.
   /// @param frame One Opus frame. It is not retained.
   /// @param timestamp RTP timestamp at 48 kHz.
+  /// @param audio_level The frame's level for the RTP audio level header
+  ///     extension (RFC 6464): bit 0x80 voice activity, low 7 bits the level
+  ///     in -dBov, 127 for silence.
   /// @return Nothing on success.
   /// @retval PeerConnectionError::invalid_argument @p mid names no line this
   ///     host sends on, or @p frame is empty.
@@ -209,7 +282,8 @@ class PeerConnection {
   /// @retval PeerConnectionError::internal The backend failed.
   [[nodiscard]] virtual auto send_audio(std::string_view mid,
                                         std::span<const std::byte> frame,
-                                        std::uint32_t timestamp)
+                                        std::uint32_t timestamp,
+                                        std::uint8_t audio_level)
       -> Expected<void, PeerConnectionError> = 0;
   /// @brief Opens a reliable, ordered data channel from this side.
   ///
@@ -226,6 +300,21 @@ class PeerConnection {
   /// @retval PeerConnectionError::internal The backend failed.
   [[nodiscard]] virtual auto open_channel(std::string_view label,
                                           std::string_view protocol)
+      -> Expected<std::uint16_t, PeerConnectionError> = 0;
+  /// @brief Opens a data channel from this side, as open_channel() does,
+  /// with the delivery it asks for.
+  ///
+  /// @param label The channel's label.
+  /// @param ordered Whether messages arrive in order.
+  /// @param max_retransmits The most retransmissions of a message, for a
+  ///     channel that limits them; nothing for a reliable one.
+  /// @return The SCTP stream id that names the channel.
+  /// @retval PeerConnectionError::invalid_argument @p label is empty.
+  /// @retval PeerConnectionError::invalid_state The connection is closed.
+  /// @retval PeerConnectionError::internal The backend failed.
+  [[nodiscard]] virtual auto open_channel_with(
+      std::string_view label, bool ordered,
+      std::optional<std::uint32_t> max_retransmits)
       -> Expected<std::uint16_t, PeerConnectionError> = 0;
   /// @brief Sends one message on an open data channel. It only queues the
   /// message; SCTP delivers it reliably and in order.

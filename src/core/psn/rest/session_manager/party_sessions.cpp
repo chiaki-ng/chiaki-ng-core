@@ -24,16 +24,28 @@ struct PartySessions::JoinBody {
     std::string_view account_id{"me"};
     std::string_view platform{"me"};
     bool voice_chat_activated{true};
-    bool is_on_share_screen{false};
     std::array<PushContext, 1> push_contexts;
     std::string_view custom_data4;
   };
   std::array<Member, 1> members;
 };
 
+struct PartySessions::JoinReply {
+  struct Member {
+    using keys = ps::CamelCaseKeys;
+    ps::Tolerant<std::string> platform;
+  };
+  ps::Tolerant<std::vector<ps::Tolerant<Member>>> members;
+};
+
 struct PartySessions::UpdateBody {
   using keys = ps::CamelCaseKeys;
   std::string_view custom_data4;
+};
+
+struct PartySessions::PresenceBody {
+  using keys = ps::CamelCaseKeys;
+  std::string_view custom_data3;
 };
 
 struct PartySessions::BridgeBody {
@@ -65,7 +77,9 @@ struct PartySessions::ReadReply {
     ps::Tolerant<std::string> platform;
     ps::Tolerant<std::string> online_id;
     ps::Tolerant<bool> voice_chat_activated;
+    ps::Tolerant<std::string> custom_data3;
     ps::Tolerant<std::string> custom_data4;
+    ps::Tolerant<std::string> device_unique_id;
   };
   struct Bridge {
     using keys = ps::CamelCaseKeys;
@@ -132,7 +146,7 @@ auto PartySessions::join(std::string_view party_id,
                          std::string_view push_context,
                          std::string_view custom_data4,
                          std::string_view language)
-    -> Expected<void, SendError> {
+    -> Expected<std::string, SendError> {
   if (!path_safe(party_id) || push_context.empty())
     return unexpected(SendError{bad_request::InvalidMessage{}});
   JoinBody body{};
@@ -144,15 +158,32 @@ auto PartySessions::join(std::string_view party_id,
               std::string{session_manager_url} + "/" + std::string{party_id} +
                   "/members",
               SecretBytes{written->bytes()}, language)
-      .transform([](const net::http::Response&) {});
+      .transform([](const net::http::Response& response) {
+        auto reply = ReadError::reply_of<JoinReply>(response);
+        if (!reply || !reply->members || reply->members->empty() ||
+            !reply->members->front() || !reply->members->front()->platform)
+          return std::string{};
+        return std::string{text::trim(*reply->members->front()->platform)};
+      });
 }
 
 auto PartySessions::read(std::string_view party_id, std::string_view language)
     -> Expected<PartySessionSnapshot, ReadError> {
+  auto snapshot = read_view(party_id, language, "v3");
+  if (!snapshot || snapshot->bridge) return snapshot;
+  auto bridges = read_view(party_id, language, "v2");
+  if (!bridges) return unexpected(std::move(bridges.error()));
+  snapshot->bridge = std::move(bridges->bridge);
+  return snapshot;
+}
+
+auto PartySessions::read_view(std::string_view party_id,
+                              std::string_view language, std::string_view view)
+    -> Expected<PartySessionSnapshot, ReadError> {
   if (!path_safe(party_id))
     return unexpected(ReadError{bad_request::InvalidMessage{}});
   net::http::Query url{std::string{session_manager_url}};
-  url.add_verbatim("view", "v2");
+  url.add_verbatim("view", view);
   net::http::Request request{read_endpoint, std::move(url)};
   request.authorize(token_)
       .header("Accept", "application/json")
@@ -174,13 +205,18 @@ auto PartySessions::read(std::string_view party_id, std::string_view language)
         const auto account =
             text::parse_integer<std::uint64_t>(text::trim(*member->account_id));
         const auto platform = platform_number(text::trim(*member->platform));
+        snapshot.listed_platforms.push_back(
+            std::string{text::trim(*member->platform)} +
+            (account && platform ? "" : " (skipped)"));
         if (!account || !platform) continue;
         snapshot.members.push_back(PartySessionMember{
             .member = {.account_id = *account, .platform = *platform},
             .online_id =
                 std::string{text::trim(member->online_id.value_or(""))},
             .voice_chat = member->voice_chat_activated.value_or(false),
-            .custom_data4 = member->custom_data4.value_or("")});
+            .custom_data4 = member->custom_data4.value_or(""),
+            .custom_data3 = member->custom_data3.value_or(""),
+            .device_unique_id = member->device_unique_id.value_or("")});
       }
     if (session->bridges)
       for (auto& bridge : *session->bridges) {
@@ -194,6 +230,21 @@ auto PartySessions::read(std::string_view party_id, std::string_view language)
     return snapshot;
   }
   return unexpected(ReadError{bad_reply::InvalidSchema{}});
+}
+
+auto PartySessions::update_presence(std::string_view party_id,
+                                    std::string_view custom_data3,
+                                    std::string_view language)
+    -> Expected<void, SendError> {
+  if (!path_safe(party_id))
+    return unexpected(SendError{bad_request::InvalidMessage{}});
+  auto written = ps::write(PresenceBody{.custom_data3 = custom_data3});
+  if (!written) return unexpected(SendError{bad_request::InvalidMessage{}});
+  return send(update_endpoint,
+              std::string{session_manager_url} + "/" + std::string{party_id} +
+                  "/members/me",
+              SecretBytes{written->bytes()}, language)
+      .transform([](const net::http::Response&) {});
 }
 
 auto PartySessions::update_member(std::string_view party_id,

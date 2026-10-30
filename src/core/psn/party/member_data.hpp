@@ -66,7 +66,7 @@ struct MemberData {
   bool talking{true};
   /// @brief Whether the member connects only through the bridge. A party
   /// with such a member uses the bridge for everyone.
-  bool bridge_only{true};
+  bool bridge_only{false};
   /// @brief The member's party core version, when it published one.
   std::optional<PartyVersion> version{mobile_party_version};
   /// @brief Whether the member muted its microphone.

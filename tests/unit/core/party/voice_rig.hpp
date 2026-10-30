@@ -2,6 +2,9 @@
 
 #include "libchiaking/party_types.hpp"
 #include "src/core/party/adapters/voice_visit/voice_visit_core.hpp"
+#include "src/core/psn/party/division.hpp"
+#include "src/core/psn/party/session_message.hpp"
+#include "src/core/psn/rest/session_manager/party_sessions.hpp"
 #include "src/core/utils/text/base64.hpp"
 #include "tests/support/enum_printing.hpp"
 #include "tests/support/psn/fakes.hpp"
@@ -9,10 +12,14 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <memory>
@@ -35,7 +42,8 @@ constexpr std::uint64_t account = 1234567890123456789ULL;
 constexpr std::string_view app_token = "SYNTHETIC_APP_TOKEN";
 constexpr std::string_view sessions =
     "https://m.np.playstation.com/api/sessionManager/v2/partySessions";
-constexpr std::string_view bridge_base = "https://rtc.example.net/rtcBridge";
+constexpr std::string_view bridge_base =
+    "https://m.np.playstation.com/api/rtcBridge";
 
 class LockedHttp final : public pf::HttpProvider {
  public:
@@ -53,6 +61,16 @@ class LockedHttp final : public pf::HttpProvider {
     return inner_.count(fragment);
   }
 
+  auto bodies_of(std::string_view method, std::string_view fragment)
+      -> std::vector<std::string> {
+    pf::Lock lock{mutex_};
+    std::vector<std::string> bodies;
+    for (const auto& seen : inner_.seen)
+      if (seen.method == method && seen.url.find(fragment) != std::string::npos)
+        bodies.push_back(seen.body);
+    return bodies;
+  }
+
   auto body_of(std::string_view method, std::string_view fragment)
       -> std::string {
     pf::Lock lock{mutex_};
@@ -67,13 +85,73 @@ class LockedHttp final : public pf::HttpProvider {
   pf::Mutex mutex_;
 };
 
-class NoPush final : public pf::WebSocketProvider {
+class PushInbox {
  public:
+  PushInbox(pf::ThreadingProvider& threading, const pf::ClockProvider& clock)
+      : mutex_(threading), ready_(threading, clock) {}
+
+  void push(std::string text) {
+    pf::Lock lock{mutex_};
+    messages_.push_back(std::move(text));
+    ready_.notify_all();
+  }
+
+  auto take(const pf::StopToken& stop) -> std::optional<std::string> {
+    pf::Lock lock{mutex_};
+    while (messages_.empty() && !stop.stop_requested())
+      static_cast<void>(ready_.wait_for(lock, std::chrono::milliseconds{20},
+                                        stop,
+                                        [this] { return !messages_.empty(); }));
+    if (messages_.empty()) return std::nullopt;
+    auto text = std::move(messages_.front());
+    messages_.pop_front();
+    return text;
+  }
+
+ private:
+  pf::Mutex mutex_;
+  pf::ConditionVariable ready_;
+  std::deque<std::string> messages_;
+};
+
+class PushLine final : public pf::WebSocketConnection {
+ public:
+  explicit PushLine(PushInbox& inbox) : inbox_(inbox) {}
+
+  auto receive(const pf::StopToken& stop)
+      -> libchiaking::Expected<pf::WebSocketMessage,
+                               pf::WebSocketError> override {
+    auto text = inbox_.take(stop);
+    if (!text) return libchiaking::unexpected(pf::WebSocketError::cancelled);
+    pf::WebSocketMessage message{};
+    message.payload.assign(*text);
+    return message;
+  }
+
+  auto close() -> libchiaking::Expected<void, pf::WebSocketError> override {
+    return {};
+  }
+
+ private:
+  PushInbox& inbox_;
+};
+
+class FakePush final : public pf::WebSocketProvider {
+ public:
+  explicit FakePush(PushInbox& inbox) : inbox_(inbox) {}
+
   auto connect(const pf::WebSocketRequest&, const pf::StopToken&)
       -> libchiaking::Expected<std::unique_ptr<pf::WebSocketConnection>,
                                pf::WebSocketError> override {
-    return libchiaking::unexpected(pf::WebSocketError::unsupported);
+    if (!enabled) return libchiaking::unexpected(pf::WebSocketError::unsupported);
+    return std::unique_ptr<pf::WebSocketConnection>{
+        std::make_unique<PushLine>(inbox_)};
   }
+
+  bool enabled{};
+
+ private:
+  PushInbox& inbox_;
 };
 
 class FakeConnection final : public pf::PeerConnection {
@@ -81,6 +159,11 @@ class FakeConnection final : public pf::PeerConnection {
   FakeConnection(pf::ThreadingProvider& threading,
                  const pf::ClockProvider& clock)
       : mutex_(threading), ready_(threading, clock) {}
+
+  ~FakeConnection() override { *gone = true; }
+
+  FakeConnection(const FakeConnection&) = delete;
+  auto operator=(const FakeConnection&) -> FakeConnection& = delete;
 
   auto answer(std::string_view sdp)
       -> libchiaking::Expected<std::vector<pf::PeerAudioLine>,
@@ -94,16 +177,45 @@ class FakeConnection final : public pf::PeerConnection {
     ready_.notify_all();
     return std::vector<pf::PeerAudioLine>{
         {.mid = "0",
-         .direction = pf::PeerMediaDirection::send_receive,
+         .direction = lineless ? pf::PeerMediaDirection::receive_only
+                               : pf::PeerMediaDirection::send_receive,
          .payload_type = 111,
-         .ssrc = own_ssrc},
+         .ssrc = lineless ? 0U : own_ssrc},
         {.mid = "1",
          .direction = pf::PeerMediaDirection::receive_only,
          .payload_type = 111}};
   }
 
+  auto offer(const pf::PeerOfferLine& line)
+      -> libchiaking::Expected<pf::PeerAudioLine,
+                               pf::PeerConnectionError> override {
+    pf::Lock lock{mutex_};
+    labels.push_back(line.channel_label);
+    events_.push_back(pf::PeerOfferReady{.sdp = "direct-offer-sdp"});
+    ready_.notify_all();
+    return pf::PeerAudioLine{.mid = "0",
+                             .direction = pf::PeerMediaDirection::send_receive,
+                             .payload_type = line.payload_type,
+                             .ssrc = direct_ssrc,
+                             .clock_rate = line.clock_rate};
+  }
+
+  auto accept_answer(std::string_view sdp)
+      -> libchiaking::Expected<void, pf::PeerConnectionError> override {
+    pf::Lock lock{mutex_};
+    answers.emplace_back(sdp);
+    return {};
+  }
+
+  auto add_candidate(std::string_view candidate)
+      -> libchiaking::Expected<void, pf::PeerConnectionError> override {
+    pf::Lock lock{mutex_};
+    candidates.emplace_back(candidate);
+    return {};
+  }
+
   auto send_audio(std::string_view mid, std::span<const std::byte> frame,
-                  std::uint32_t timestamp)
+                  std::uint32_t timestamp, std::uint8_t)
       -> libchiaking::Expected<void, pf::PeerConnectionError> override {
     pf::Lock lock{mutex_};
     EXPECT_EQ(mid, "0");
@@ -119,6 +231,15 @@ class FakeConnection final : public pf::PeerConnection {
     labels.emplace_back(label);
     return label == "bridge" ? bridge_stream
                              : static_cast<std::uint16_t>(bridge_stream + 2);
+  }
+
+  auto open_channel_with(std::string_view label, bool,
+                         std::optional<std::uint32_t>)
+      -> libchiaking::Expected<std::uint16_t,
+                               pf::PeerConnectionError> override {
+    pf::Lock lock{mutex_};
+    labels.emplace_back(label);
+    return static_cast<std::uint16_t>(bridge_stream + 2 * labels.size());
   }
 
   auto send_message(std::uint16_t stream, std::span<const std::byte> data, bool)
@@ -157,6 +278,7 @@ class FakeConnection final : public pf::PeerConnection {
   void close() noexcept override {
     pf::Lock lock{mutex_};
     closed = true;
+    *gone = true;
   }
 
   void push(pf::PeerEvent event) {
@@ -164,6 +286,17 @@ class FakeConnection final : public pf::PeerConnection {
     events_.push_back(std::move(event));
     ready_.notify_all();
   }
+
+  auto sent_copy() -> std::vector<std::string> {
+    pf::Lock lock{mutex_};
+    return sent;
+  }
+
+  auto audio_sent() -> std::size_t {
+    pf::Lock lock{mutex_};
+    return timestamps.size();
+  }
+
 
   static auto bytes(std::string_view text) -> std::vector<std::byte> {
     std::vector<std::byte> result(text.size());
@@ -173,11 +306,17 @@ class FakeConnection final : public pf::PeerConnection {
 
   static constexpr std::uint16_t bridge_stream = 1;
   static constexpr std::uint32_t own_ssrc = 99;
+  static constexpr std::uint32_t direct_ssrc = 77;
   std::vector<std::string> offers;
+  std::vector<std::string> answers;
+  std::vector<std::string> candidates;
   std::vector<std::string> labels;
   std::vector<std::string> sent;
   std::vector<std::uint32_t> timestamps;
   bool closed{};
+  bool lineless{};
+  std::shared_ptr<std::atomic<bool>> gone =
+      std::make_shared<std::atomic<bool>>(false);
 
  private:
   pf::Mutex mutex_;
@@ -188,22 +327,45 @@ class FakeConnection final : public pf::PeerConnection {
 class FakePeers final : public pf::PeerConnectionProvider {
  public:
   FakePeers(pf::ThreadingProvider& threading, const pf::ClockProvider& clock)
-      : threading_(threading), clock_(clock) {}
+      : threading_(threading), clock_(clock), mutex_(threading) {}
 
   auto open(const pf::PeerConnectionProfile& profile)
       -> libchiaking::Expected<std::unique_ptr<pf::PeerConnection>,
                                pf::PeerConnectionError> override {
     EXPECT_EQ(profile.ice_servers.size(), 1U);
     auto made = std::make_unique<FakeConnection>(threading_, clock_);
+    pf::Lock lock{mutex_};
+    made->lineless = lineless_answers;
     connection = made.get();
+    opened.push_back(made.get());
+    gone_.push_back(made->gone);
     return std::unique_ptr<pf::PeerConnection>{std::move(made)};
   }
 
+  auto count() -> std::size_t {
+    pf::Lock lock{mutex_};
+    return opened.size();
+  }
+
+  auto at(std::size_t index) -> FakeConnection* {
+    pf::Lock lock{mutex_};
+    return index < opened.size() ? opened[index] : nullptr;
+  }
+
+  auto closed(std::size_t index) -> bool {
+    pf::Lock lock{mutex_};
+    return index < gone_.size() && *gone_[index];
+  }
+
   FakeConnection* connection{};
+  std::vector<FakeConnection*> opened;
+  bool lineless_answers{};
 
  private:
   pf::ThreadingProvider& threading_;
   const pf::ClockProvider& clock_;
+  pf::Mutex mutex_;
+  std::vector<std::shared_ptr<std::atomic<bool>>> gone_;
 };
 
 class Recorder final : public VoiceChatListener {
@@ -220,6 +382,10 @@ class Recorder final : public VoiceChatListener {
   void on_playback(std::span<const std::int16_t> samples) override {
     pf::Lock lock{mutex_};
     EXPECT_EQ(samples.size(), VoiceChat::samples_per_frame);
+    int peak = 0;
+    for (const auto sample : samples)
+      peak = std::max(peak, std::abs(static_cast<int>(sample)));
+    peaks.push_back(peak);
     ++played;
     changed_.notify_all();
   }
@@ -231,11 +397,23 @@ class Recorder final : public VoiceChatListener {
     });
   }
 
-  auto wait_for_playback() -> bool {
+  auto wait_for_playback(int after = 0) -> bool {
     pf::Lock lock{mutex_};
     return changed_.wait_for(lock, std::chrono::seconds{10},
-                             [&] { return played > 0; });
+                             [&] { return played > after; });
   }
+
+  auto played_count() -> int {
+    pf::Lock lock{mutex_};
+    return played;
+  }
+
+  auto peaks_copy() -> std::vector<int> {
+    pf::Lock lock{mutex_};
+    return peaks;
+  }
+
+  std::vector<int> peaks;
 
   auto last() -> VoiceChatStatus {
     pf::Lock lock{mutex_};
@@ -249,6 +427,45 @@ class Recorder final : public VoiceChatListener {
   pf::Mutex mutex_;
   pf::ConditionVariable changed_;
 };
+
+inline auto signalling_sent(LockedHttp& http) -> std::vector<std::string> {
+  std::vector<std::string> texts;
+  for (const auto& body : http.bodies_of("POST", "/party-1/customMessage")) {
+    const auto start = body.find("ver=");
+    if (start == std::string::npos) continue;
+    const auto end = body.find('"', start);
+    const auto packet = libchiaking::psn::rest::PartySessions::packet_of(
+        "miranda:12", std::string_view{body}.substr(start, end - start));
+    if (!packet) continue;
+    texts.emplace_back(reinterpret_cast<const char*>(packet->data().data()),
+                       packet->data().size());
+  }
+  return texts;
+}
+
+inline auto party_push(std::uint64_t from, std::uint32_t sequence,
+                       libchiaking::psn::party::DivisionType type,
+                       std::string_view text) -> std::string {
+  namespace wire = libchiaking::psn::party;
+  const auto pieces = wire::Division::split(type, text);
+  EXPECT_TRUE(pieces && pieces->size() == 1U);
+  if (!pieces || pieces->empty()) return {};
+  const auto& piece = pieces->front();
+  auto packet = wire::SessionMessage::create(
+      wire::PartyMember{.account_id = from,
+                        .platform = wire::party_platform_ps5},
+      sequence, wire::SessionMessage::signalling_data_type,
+      std::as_bytes(std::span{piece}));
+  EXPECT_TRUE(packet);
+  if (!packet) return {};
+  const auto bytes = packet->bytes();
+  return R"({"dataType":"psn:sessionManager:sys:v2:ps:customMessage:noSeq:created",)"
+         R"("body":{"data":{"sessionId":"party-1","customMessage":{)"
+         R"("channel":"miranda:12","payload":"ver=1.0, type=binary, body=)" +
+         libchiaking::text::base64::encode(
+             bytes, libchiaking::text::base64::Alphabet::standard) +
+         R"("}}}})";
+}
 
 template <class Ready>
 inline auto eventually(pf::ThreadingProvider& threading,
@@ -272,7 +489,7 @@ struct Rig {
     fake.on("POST", std::string{sessions} + "/party-1/members",
             {Reply{200, "{}"}});
     fake.on(
-        "GET", std::string{sessions} + "?view=v2",
+        "GET", std::string{sessions} + "?view=v3",
         {Reply{
             200,
             R"({"v2PartySessions":[{"sessionId":"party-1","members":[)"
@@ -280,10 +497,6 @@ struct Rig {
             R"({"accountId":"42","platform":"PS5","onlineId":"host","customData4":")" +
                 ps5_data +
                 R"("}],"bridges":[{"bridgeId":"b-1","bridgeToken":"tok"}]}]})"}});
-    fake.on("GET",
-            "https://asm.np.community.playstation.net/asm/v1/apps/me/baseUrls/"
-            "rtcBridge",
-            {Reply{200, R"({"url":"https://rtc.example.net/rtcBridge"})"}});
     fake.on(
         "POST",
         std::string{bridge_base} +
@@ -315,10 +528,13 @@ struct Rig {
   test_support::psn::FakeHttp fake;
   test_support::users::SignedIn signed_in{fake};
   LockedHttp http{fake, signed_in.threading};
-  NoPush push;
+  PushInbox inbox{signed_in.threading, signed_in.steady};
+  FakePush push{inbox};
   FakePeers peers{signed_in.threading, signed_in.steady};
   Recorder recorder{signed_in.threading, signed_in.steady};
   std::shared_ptr<libchiaking::users::PsUser> user;
+  VoiceChat::Core::Ports::DirectTimings timings{
+      .offer_wait = std::chrono::hours{1}};
 
   auto ports() -> VoiceChat::Core::Ports {
     return VoiceChat::Core::Ports{.user = *user,
@@ -328,7 +544,17 @@ struct Rig {
                                   .threading = signed_in.threading,
                                   .clock = signed_in.steady,
                                   .random = signed_in.random,
-                                  .log = nullptr};
+                                  .log = nullptr,
+                                  .direct_timings = timings};
+  }
+
+  void enable_push() {
+    fake.on("GET",
+            "https://mobile-pushcl.np.communication.playstation.net/np/"
+            "serveraddr?version=2.1&fields=keepAliveStatus&"
+            "keepAliveStatusType=3",
+            {Reply{200, R"({"fqdn":"push.example.net"})"}});
+    push.enabled = true;
   }
 
   auto visit() -> std::unique_ptr<VoiceChat::Core> {

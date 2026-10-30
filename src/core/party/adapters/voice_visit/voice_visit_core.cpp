@@ -778,7 +778,8 @@ void VoiceChat::Core::answer_offer() {
   auto opened = ports_.peers.open(
       platform::PeerConnectionProfile{.ice_servers = {std::string{stun_server}},
                                       .media_name = peer_id_,
-                                      .track_name = track_name()});
+                                      .track_name = track_name(),
+                                      .accept_sha1_signatures = true});
   if (!opened) {
     fail(lifecycle::Error::offer_unusable);
     return;

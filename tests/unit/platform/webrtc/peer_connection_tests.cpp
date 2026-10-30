@@ -317,6 +317,45 @@ TEST(PeerConnection, OffersAndCarriesAudioAndMessages) {
   EXPECT_EQ(heard->payload, voice);
 }
 
+struct QuietLogger {
+  QuietLogger() = default;
+  QuietLogger(const QuietLogger&) = delete;
+  auto operator=(const QuietLogger&) -> QuietLogger& = delete;
+  ~QuietLogger() { rtc::InitLogger(rtc::LogLevel::None); }
+};
+
+TEST(PeerConnection, AcceptsSha1SignaturesOnlyOnTheConnectionThatAsks) {
+  auto provider = pf::make_peer_connection_provider(threading, steady);
+  ASSERT_TRUE(provider);
+  static std::atomic<int> accepting{0};
+  accepting = 0;
+  rtc::InitLogger(rtc::LogLevel::Debug,
+                  [](rtc::LogLevel, const std::string& message) {
+                    if (message.find("Accepting SHA-1 DTLS signatures") !=
+                        std::string::npos)
+                      ++accepting;
+                  });
+  const QuietLogger quiet;
+  auto offering = provider->open(pf::PeerConnectionProfile{
+      .media_name = "a", .accept_sha1_signatures = true});
+  auto answering = provider->open(pf::PeerConnectionProfile{.media_name = "b"});
+  ASSERT_TRUE(offering && answering);
+  auto& offerer = **offering;
+  auto& answerer = **answering;
+
+  ASSERT_TRUE(offerer.offer(pf::PeerOfferLine{
+      .payload_type = 96, .clock_rate = 16000, .channel_label = "me_0"}));
+  const auto offer = wait_for<pf::PeerOfferReady>(offerer);
+  ASSERT_TRUE(answerer.answer(offer.sdp));
+  const auto answer = wait_for<pf::PeerAnswerReady>(answerer);
+  ASSERT_TRUE(offerer.accept_answer(answer.sdp));
+  wait_connected(offerer);
+  wait_connected(answerer);
+  const auto opened = wait_for<pf::PeerChannelOpened>(answerer);
+  EXPECT_EQ(opened.label, "me_0");
+  EXPECT_EQ(accepting.load(), 1);
+}
+
 TEST(PeerConnection, RefusesBadProfilesAndOffers) {
   auto provider = pf::make_peer_connection_provider(threading, steady);
   ASSERT_TRUE(provider);

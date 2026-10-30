@@ -6,9 +6,29 @@ if(LIBCHIAKING_LIBDATACHANNEL)
     find_library(LIBCHIAKING_LIBSRTP_LIBRARY NAMES srtp2)
     find_library(LIBCHIAKING_USRSCTP_LIBRARY NAMES usrsctp)
     find_package(OpenSSL QUIET COMPONENTS SSL Crypto)
+    if(LIBCHIAKING_LIBDATACHANNEL_INCLUDE_DIR)
+        include(CheckCXXSourceCompiles)
+        set(CMAKE_REQUIRED_INCLUDES "${LIBCHIAKING_LIBDATACHANNEL_INCLUDE_DIR}")
+        set(CMAKE_REQUIRED_DEFINITIONS -DRTC_STATIC)
+        check_cxx_source_compiles([=[
+#include <rtc/configuration.hpp>
+int main () {
+    rtc::Configuration configuration;
+    configuration.allowSha1DtlsSignatures = true;
+    return configuration.allowSha1DtlsSignatures ? 0 : 1;
+}
+]=] LIBCHIAKING_LIBDATACHANNEL_PATCHED)
+        unset(CMAKE_REQUIRED_INCLUDES)
+        unset(CMAKE_REQUIRED_DEFINITIONS)
+        if(NOT LIBCHIAKING_LIBDATACHANNEL_PATCHED)
+            message(STATUS "libchiaking libdatachannel peer connections need libdatachannel with the patches in "
+                "lib/patches (rtc::Configuration::allowSha1DtlsSignatures); building without peer connections")
+        endif()
+    endif()
 endif()
 set(LIBCHIAKING_HAS_LIBDATACHANNEL 0)
 if(LIBCHIAKING_LIBDATACHANNEL AND LIBCHIAKING_LIBDATACHANNEL_INCLUDE_DIR AND LIBCHIAKING_LIBDATACHANNEL_LIBRARY
+        AND LIBCHIAKING_LIBDATACHANNEL_PATCHED
         AND LIBCHIAKING_LIBJUICE_LIBRARY AND LIBCHIAKING_LIBSRTP_LIBRARY AND LIBCHIAKING_USRSCTP_LIBRARY
         AND TARGET OpenSSL::SSL)
     find_package(Threads REQUIRED)

@@ -318,6 +318,7 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
         configuration.iceServers.emplace_back(server);
       }
       configuration.disableAutoNegotiation = true;
+      configuration.allowSha1DtlsSignatures = profile_.accept_sha1_signatures;
       try {
         peer_ = std::make_shared<rtc::PeerConnection>(configuration);
       } catch (const std::exception&) {

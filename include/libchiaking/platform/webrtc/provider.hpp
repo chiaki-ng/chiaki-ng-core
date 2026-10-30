@@ -79,6 +79,10 @@ struct PeerConnectionProfile {
   /// @brief Track id of the msid of every audio line this host sends on, or
   /// empty to use the line's mid.
   std::string track_name;
+  /// @brief Accept a peer that signs its DTLS key exchange with RSA and
+  /// SHA-1, after the stronger algorithms, which are still preferred. Off
+  /// unless the peer is known to need it.
+  bool accept_sha1_signatures{false};
 };
 
 /// @brief An audio line negotiated by PeerConnection::answer.

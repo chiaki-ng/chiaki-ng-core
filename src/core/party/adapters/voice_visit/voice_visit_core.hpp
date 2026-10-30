@@ -65,7 +65,9 @@ namespace libchiaking::party {
 /// party's notifications to the visit thread. A second thread, started once
 /// live, plays the party and sends the microphone every frame. The public calls
 /// only queue commands. Destroying the object asks the visit to leave, waits up
-/// to leave_wait for it, then stops the threads.
+/// to leave_wait for it, then stops the threads; a visit stopped before it
+/// left still asks to leave its seat and the party, each call cut off after
+/// stopped_leave_wait.
 class VoiceChat::Core final : private users::PushChannel::Listener {
  public:
   /// @brief The host's providers a visit uses. Every reference is borrowed
@@ -105,6 +107,9 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
   static constexpr std::chrono::seconds step_deadline{30};
   /// @brief How long the destructor waits for leaving to finish.
   static constexpr std::chrono::seconds leave_wait{5};
+  /// @brief How long each call that leaves the seat or the party may take
+  /// once the visit has been stopped.
+  static constexpr std::chrono::seconds stopped_leave_wait{2};
   /// @brief The audio frame length.
   static constexpr std::chrono::milliseconds frame_length{20};
   /// @brief How long the visit thread waits for work when idle.
@@ -443,6 +448,12 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
   void sync_members();
   /// @brief Gives back everything acquired.
   void clean_up();
+  /// @brief A client for one call that leaves the seat or the party.
+  ///
+  /// @return A client stopped with the visit while it runs; once the visit
+  ///     has been stopped, one that goes ahead and gives up after
+  ///     stopped_leave_wait.
+  auto leaving_client() const -> net::http::Client;
 
   /// @brief Handles one queued command.
   ///

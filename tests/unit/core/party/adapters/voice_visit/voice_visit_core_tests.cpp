@@ -276,6 +276,31 @@ TEST(PartyVoiceVisit, AStopDuringTheStartStillLeavesTheNewParty) {
   EXPECT_EQ(rig.http.count("?view=v3"), 0);
 }
 
+TEST(PartyVoiceVisit, AStopWhileJoinedStillLeavesTheSeatAndTheParty) {
+  Rig rig;
+  std::atomic<bool> answering{false};
+  Reply answered{204, ""};
+  answered.during = [&] {
+    answering = true;
+    pf::Sleeper sleeper{rig.signed_in.threading, rig.signed_in.steady};
+    static_cast<void>(sleeper.sleep_for(VoiceChat::Core::leave_wait +
+                                        std::chrono::milliseconds{500}));
+  };
+  rig.answer("POST",
+             std::string{bridge_base} + "/v1/bridges/b-1/peers/p-me/answer",
+             {std::move(answered)});
+  auto visit = rig.visit();
+  ASSERT_TRUE(visit->start());
+  ASSERT_TRUE(eventually(rig.signed_in.threading, rig.signed_in.steady,
+                         [&] { return answering.load(); }));
+  visit.reset();
+  EXPECT_TRUE(rig.http.request_to(
+      "DELETE", std::string{bridge_base} + "/v1/bridges/b-1/peers/p-me"));
+  EXPECT_TRUE(rig.http.request_to(
+      "DELETE",
+      std::string{sessions} + "/party-1/members/1234567890123456789"));
+}
+
 auto exchanges(FakeConnection& bridge) -> std::vector<std::string> {
   std::vector<std::string> found;
   for (auto& text : bridge.sent_copy())

@@ -132,7 +132,8 @@ struct VoiceChatOptions {
 
 /// @brief Where a visit reports to. Implemented by the frontend.
 ///
-/// Both calls come from the visit's own thread and must return quickly.
+/// on_status comes from the visit's own thread and on_playback from its audio
+/// thread, so the two may overlap; both must return quickly.
 class VoiceChatListener {
  public:
   /// @brief Destroys the listener.

@@ -1,6 +1,7 @@
 #include "src/core/party/adapters/voice_visit/voice_visit_core.hpp"
 
 #include "libchiaking/platform/diagnostics/provider.hpp"
+#include "src/core/net/deadline_stop_state.hpp"
 #include "src/core/net/transport/http/status.hpp"
 #include "src/core/party/model/audio_level.hpp"
 #include "src/core/psn/party/member_channels.hpp"
@@ -10,10 +11,12 @@
 #include "src/core/utils/bytes/endian.hpp"
 #include "src/core/utils/text/ascii.hpp"
 #include "src/core/utils/text/uuid.hpp"
+#include "src/core/utils/timing/deadline.hpp"
 
 #include <algorithm>
 #include <cstdlib>
 #include <limits>
+#include <memory>
 #include <utility>
 
 namespace libchiaking::party {
@@ -363,10 +366,9 @@ void VoiceChat::Core::create_party() {
   joined_ = true;
   note("started party " + party_id_);
   if (stop_.stop_requested()) {
-    net::http::Client unstoppable{ports_.http, ports_.clock,
-                                  platform::StopToken{}, ports_.log};
+    auto leaving = leaving_client();
     const auto left = users::PartyCalls{ports_.user}.party_leave(
-        unstoppable, party_id_, language_);
+        leaving, party_id_, language_);
     note(left ? "stopped while starting the party, left it"
               : "stopped while starting the party, leaving it failed");
     joined_ = false;
@@ -904,18 +906,36 @@ void VoiceChat::Core::clean_up() {
   if (connection_) connection_->close();
   connection_.reset();
   bool success = true;
-  net::http::Client client{ports_.http, ports_.clock, stop_.token(),
-                           ports_.log};
   users::PartyCalls calls{ports_.user};
-  if (seat_ && bridge_ && base_url_)
-    if (!calls.bridge_leave_seat(client, *base_url_, *bridge_, seat_->peer_id))
+  if (seat_ && bridge_ && base_url_) {
+    auto leaving = leaving_client();
+    if (!calls.bridge_leave_seat(leaving, *base_url_, *bridge_, seat_->peer_id))
       success = false;
+  }
   seat_.reset();
-  if (joined_ && !calls.party_leave(client, party_id_, language_))
-    success = false;
+  if (joined_) {
+    auto leaving = leaving_client();
+    if (!calls.party_leave(leaving, party_id_, language_)) success = false;
+  }
   joined_ = false;
   note(success ? "left the party" : "leaving the party failed");
   feed(lifecycle::Closed{attempt, success});
+}
+
+auto VoiceChat::Core::leaving_client() const -> net::http::Client {
+  if (!stop_.stop_requested())
+    return net::http::Client{ports_.http, ports_.clock, stop_.token(),
+                             ports_.log};
+  const auto limit =
+      std::chrono::duration_cast<std::chrono::microseconds>(stopped_leave_wait);
+  const auto deadline =
+      timing::Deadline::after_us(ports_.clock.now_microseconds(),
+                                 static_cast<std::uint64_t>(limit.count()));
+  return net::http::Client{
+      ports_.http, ports_.clock,
+      platform::StopToken{std::make_shared<net::DeadlineStopState>(
+          platform::StopToken{}, ports_.clock, deadline)},
+      ports_.log};
 }
 
 void VoiceChat::Core::handle(Command command) {

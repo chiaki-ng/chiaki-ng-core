@@ -112,7 +112,6 @@ struct PartySessions::ReadReply {
     ps::Tolerant<std::string> platform;
     ps::Tolerant<std::string> online_id;
     ps::Tolerant<bool> voice_chat_activated;
-    ps::Tolerant<std::string> custom_data3;
     ps::Tolerant<std::string> custom_data4;
     ps::Tolerant<std::string> device_unique_id;
   };
@@ -224,7 +223,7 @@ auto PartySessions::create(std::string_view push_context,
       .body(content_type, SecretBytes{written->bytes()});
   auto sent =
       CreateError::checked(client_.send(std::move(request)), token_.view());
-  if (!sent) return unexpected(std::move(sent.error()));
+  if (!sent) return unexpected(CreateError{sent.error()});
   const auto reply = CreateError::reply_of<CreateReply>(*sent);
   std::string_view party;
   if (reply && reply->v2_party_sessions && !reply->v2_party_sessions->empty() &&
@@ -280,9 +279,6 @@ auto PartySessions::read_view(std::string_view party_id,
         const auto account =
             text::parse_integer<std::uint64_t>(text::trim(*member->account_id));
         const auto platform = platform_number(text::trim(*member->platform));
-        snapshot.listed_platforms.push_back(
-            std::string{text::trim(*member->platform)} +
-            (account && platform ? "" : " (skipped)"));
         if (!account || !platform) continue;
         snapshot.members.push_back(PartySessionMember{
             .member = {.account_id = *account, .platform = *platform},
@@ -290,7 +286,6 @@ auto PartySessions::read_view(std::string_view party_id,
                 std::string{text::trim(member->online_id.value_or(""))},
             .voice_chat = member->voice_chat_activated.value_or(false),
             .custom_data4 = member->custom_data4.value_or(""),
-            .custom_data3 = member->custom_data3.value_or(""),
             .device_unique_id = member->device_unique_id.value_or("")});
       }
     if (session->bridges)

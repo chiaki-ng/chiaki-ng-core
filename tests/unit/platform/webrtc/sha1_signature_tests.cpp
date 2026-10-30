@@ -15,7 +15,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <mutex>
 #include <string>
 #include <utility>
 #include <variant>
@@ -123,7 +122,7 @@ class Sha1OnlyPeer {
 
   auto pump() -> void {
     {
-      const std::lock_guard lock{mutex_};
+      pf::Lock lock{mutex_};
       DTLSv1_handle_timeout(ssl_);
       drain();
     }
@@ -133,14 +132,14 @@ class Sha1OnlyPeer {
   [[nodiscard]] auto finished() const -> bool { return finished_.load(); }
 
   [[nodiscard]] auto signed_with() -> int {
-    const std::lock_guard lock{mutex_};
+    pf::Lock lock{mutex_};
     int digest = NID_undef;
     SSL_get_signature_nid(ssl_, &digest);
     return digest;
   }
 
   [[nodiscard]] auto failure() -> std::string {
-    const std::lock_guard lock{mutex_};
+    pf::Lock lock{mutex_};
     return failure_;
   }
 
@@ -161,7 +160,7 @@ class Sha1OnlyPeer {
 
   auto incoming(const char* data, std::size_t size) -> void {
     {
-      const std::lock_guard lock{mutex_};
+      pf::Lock lock{mutex_};
       process(data, size);
       drain();
     }
@@ -198,7 +197,7 @@ class Sha1OnlyPeer {
     if (!linked_) return;
     std::vector<std::string> datagrams;
     {
-      const std::lock_guard lock{mutex_};
+      pf::Lock lock{mutex_};
       datagrams = std::exchange(outgoing_, {});
     }
     for (const auto& datagram : datagrams)
@@ -212,7 +211,7 @@ class Sha1OnlyPeer {
   BIO* in_{};
   BIO* out_{};
   juice_agent_t* agent_{};
-  std::mutex mutex_;
+  pf::Mutex mutex_{threading};
   std::string failure_;
   std::vector<std::string> outgoing_;
   std::atomic<bool> linked_{};

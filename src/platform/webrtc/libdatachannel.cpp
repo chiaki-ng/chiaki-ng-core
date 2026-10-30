@@ -10,15 +10,11 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
-#include <ctime>
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <exception>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -36,7 +32,8 @@ auto sdp_lines(std::string_view sdp) -> std::vector<std::string_view> {
   while (!sdp.empty()) {
     const auto end = sdp.find('\n');
     auto line = sdp.substr(0, end);
-    sdp = end == std::string_view::npos ? std::string_view{} : sdp.substr(end + 1);
+    sdp = end == std::string_view::npos ? std::string_view{}
+                                        : sdp.substr(end + 1);
     if (line.ends_with('\r')) line.remove_suffix(1);
     lines.push_back(line);
   }
@@ -53,14 +50,14 @@ auto legacy_sctp_if_offered(std::string answer, std::string_view offer)
     if (line.starts_with("a=sctpmap:")) sctpmap = line;
   }
   if (sctpmap.empty()) return answer;
-  const auto port =
-      sctpmap.substr(10, sctpmap.find(' ') == std::string_view::npos
-                             ? std::string_view::npos
-                             : sctpmap.find(' ') - 10);
+  const auto port = sctpmap.substr(
+      10, sctpmap.find(' ') == std::string_view::npos ? std::string_view::npos
+                                                      : sctpmap.find(' ') - 10);
   std::string rewritten;
   bool application = false;
   for (const auto line : sdp_lines(answer)) {
-    if (line.starts_with("m=")) application = line.starts_with("m=application ");
+    if (line.starts_with("m="))
+      application = line.starts_with("m=application ");
     if (application && line.starts_with("m=application ")) {
       rewritten += "m=application 9 DTLS/SCTP " + std::string{port} + "\r\n";
       continue;
@@ -189,13 +186,14 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
           continue;
         auto& packet = *message;
         if ((packet[0] & extension_bit) != std::byte{0}) continue;
-        const auto csrcs = std::to_integer<std::size_t>(packet[0] & std::byte{0x0F});
+        const auto csrcs =
+            std::to_integer<std::size_t>(packet[0] & std::byte{0x0F});
         const auto at = fixed + 4 * csrcs;
         if (packet.size() < at) continue;
         const std::array<std::byte, 8> extension{
-            std::byte{0xBE}, std::byte{0xDE}, std::byte{0x00}, std::byte{0x01},
-            std::byte{0x10}, std::byte{level_.load()}, std::byte{0x00},
-            std::byte{0x00}};
+            std::byte{0xBE}, std::byte{0xDE}, std::byte{0x00},
+            std::byte{0x01}, std::byte{0x10}, std::byte{level_.load()},
+            std::byte{0x00}, std::byte{0x00}};
         packet.insert(packet.begin() + static_cast<std::ptrdiff_t>(at),
                       extension.begin(), extension.end());
         packet[0] |= extension_bit;
@@ -226,10 +224,12 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
         auto open = weak.lock();
         if (table && open) table->announce(*open);
       });
-      channel->onClosed([inbox, weak] {
+      channel->onClosed([inbox, weak, self] {
         auto target = inbox.lock();
+        auto table = self.lock();
         auto closed = weak.lock();
-        if (!target || !closed || !closed->stream()) return;
+        if (!target || !table || !closed || !closed->stream()) return;
+        if (!table->forget(*closed->stream(), closed.get())) return;
         target->post(PeerChannelClosed{.stream = *closed->stream()});
       });
       channel->onMessage([inbox, weak](rtc::message_variant message) {
@@ -269,6 +269,32 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
                                      .protocol = channel.protocol()});
     }
 
+    /// Forgets a channel that closed, when it is still the one held on its
+    /// stream, so a channel opened later on the same stream is announced.
+    /// The reference is kept until release_retired(), never dropped inside
+    /// the channel's own callback. Returns whether the channel was held.
+    auto forget(std::uint16_t stream, const rtc::DataChannel* closed) -> bool {
+      Lock lock{mutex_};
+      const auto found = open_.find(stream);
+      if (found == open_.end() || found->second.get() != closed) return false;
+      retired_.push_back(std::move(found->second));
+      open_.erase(found);
+      announced_.erase(stream);
+      return true;
+    }
+
+    void release_retired() noexcept {
+      std::vector<std::shared_ptr<rtc::DataChannel>> released;
+      {
+        Lock lock{mutex_};
+        released.swap(retired_);
+      }
+      try {
+        for (auto& channel : released) channel->resetCallbacks();
+      } catch (...) {
+      }
+    }
+
     auto find(std::uint16_t stream) -> std::shared_ptr<rtc::DataChannel> {
       Lock lock{mutex_};
       const auto found = open_.find(stream);
@@ -286,6 +312,7 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
         for (auto& [stream, channel] : channels) channel->resetCallbacks();
       } catch (...) {
       }
+      release_retired();
     }
 
    private:
@@ -293,6 +320,7 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
     Mutex mutex_;
     std::map<std::uint16_t, std::shared_ptr<rtc::DataChannel>> open_;
     std::set<std::uint16_t> announced_;
+    std::vector<std::shared_ptr<rtc::DataChannel>> retired_;
     bool closed_{};
   };
 
@@ -414,8 +442,6 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
         listen(track, line.mid);
         receiving_.push_back(std::move(track));
         lines_.emplace(line.mid, line);
-        // The answering side takes the DTLS client role, which owns the even
-        // stream ids.
         next_stream_ = 1;
         rtc::DataChannelInit init;
         init.id = next_stream_;
@@ -568,6 +594,7 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
         if (answered_ || offered_) peer = peer_;
       }
       if (peer) inbox_->announce(*peer);
+      channels_->release_retired();
       return inbox_->take(stop, timeout);
     }
 
@@ -648,15 +675,17 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
       return PeerMediaDirection::inactive;
     }
 
+    /// Answers one offered audio line with Opus alone, sending on it when
+    /// the offer lets this host send. The offer's own msid is removed from
+    /// the answer: it would come back as a second track id beside this
+    /// host's, and a Chromium-based peer refuses an answer whose media
+    /// section names two.
     auto accept(const rtc::Description::Media& remote)
         -> std::optional<PeerAudioLine> {
       const auto opus = opus_payload_type(remote);
       if (!opus) return std::nullopt;
       const auto payload_type = opus->first;
       auto local = remote.reciprocate();
-      // The offer's own msid would come back as a second track id beside
-      // this host's, and a Chromium-based peer refuses an answer whose media
-      // section names two.
       local.removeAttribute("msid");
       for (const auto type : local.payloadTypes())
         if (type != payload_type) local.removeRtpMap(type);
@@ -785,37 +814,6 @@ class DataChannelPeerConnectionProvider final : public PeerConnectionProvider {
 auto make_peer_connection_provider(ThreadingProvider& threading,
                                    const ClockProvider& clock)
     -> std::unique_ptr<PeerConnectionProvider> {
-  static std::once_flag logging;
-  std::call_once(logging, [] {
-    const char* home = std::getenv("HOME");
-    if (!home) return;
-    const std::string path =
-        std::string{home} +
-        "/Library/Logs/io.github.chiaki-ng.chiaki-ng.debug/webrtc.log";
-    static std::FILE* file = std::fopen(path.c_str(), "a");
-    if (!file) return;
-    static std::mutex writing;
-    rtc::InitLogger(rtc::LogLevel::Verbose,
-                    [](rtc::LogLevel, const std::string& message) {
-                      const std::lock_guard lock{writing};
-                      const auto now = std::chrono::system_clock::now();
-                      const auto seconds =
-                          std::chrono::system_clock::to_time_t(now);
-                      const auto millis =
-                          std::chrono::duration_cast<std::chrono::milliseconds>(
-                              now.time_since_epoch())
-                              .count() %
-                          1000;
-                      std::tm utc{};
-                      gmtime_r(&seconds, &utc);
-                      std::fprintf(file, "%02d:%02d:%02d.%03lld ", utc.tm_hour,
-                                   utc.tm_min, utc.tm_sec,
-                                   static_cast<long long>(millis));
-                      std::fputs(message.c_str(), file);
-                      std::fputc('\n', file);
-                      std::fflush(file);
-                    });
-  });
   return std::make_unique<DataChannelPeerConnectionProvider>(threading, clock);
 }
 

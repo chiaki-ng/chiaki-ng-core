@@ -63,6 +63,9 @@ struct BridgeDataChannel {
 struct BridgeEvent {
   /// @brief The event's type, such as `peerCreated` or `bridgeDeleted`.
   std::string type;
+  /// @brief The seat the event is about, as `payload.peer.peerId` names it;
+  /// empty when it names none.
+  std::string peer_id;
   /// @brief The new offer of an `offerUpdated` event that carries one.
   std::optional<BridgeOffer> offer;
   /// @brief The channel of a `dataChannelCreated` event.

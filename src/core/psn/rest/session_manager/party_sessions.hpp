@@ -37,8 +37,6 @@ struct PartySessionMember {
   bool voice_chat{};
   /// @brief The member's `customData4`, still encoded; empty when unset.
   std::string custom_data4;
-  /// @brief The member's `customData3`, still encoded; empty when unset.
-  std::string custom_data3;
   /// @brief The device the member joined from, as the party names it.
   std::string device_unique_id;
 };
@@ -64,9 +62,6 @@ struct PartySessionSnapshot {
   std::vector<PartySessionMember> members;
   /// @brief The party's bridge, when it has one.
   std::optional<PartySessionBridge> bridge;
-  /// @brief Each listed member's platform as PSN named it, and whether it was
-  /// recognised.
-  std::vector<std::string> listed_platforms;
 };
 
 /// @brief Joins, reads and leaves a party and messages its members, signed
@@ -98,7 +93,7 @@ class PartySessions {
   ///
   /// POST `<session manager>/v2/partySessions/<party>/members` with
   /// `{"members":[{"accountId":"me","platform":"me","voiceChatActivated":true,
-  /// "isOnShareScreen":false,"pushContexts":[{"contextId"}],"customData4"}]}`.
+  /// "pushContexts":[{"contextId"}],"customData4"}]}`.
   ///
   /// @param party_id The party.
   /// @param push_context The push context id the party's events are sent

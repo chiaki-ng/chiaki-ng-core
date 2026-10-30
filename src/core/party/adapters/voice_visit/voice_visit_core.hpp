@@ -1,7 +1,7 @@
 /// @file
 /// @brief Declares VoiceChat::Core, which runs one visit to a party's voice
-/// chat: it drives the visit's lifecycle, talks to PSN and the bridge, keeps
-/// the peer connection and moves audio.
+/// chat: it drives the visit's lifecycle, talks to PSN, the bridge and
+/// members over direct connections, and moves audio.
 #pragma once
 
 #include "libchiaking/detail/media/audio_decoder.hpp"
@@ -13,9 +13,16 @@
 #include "libchiaking/platform/webrtc/provider.hpp"
 #include "libchiaking/platform/websocket/provider.hpp"
 #include "src/core/net/transport/http/client.hpp"
+#include "src/core/net/transport/rudp/channel_frame_codec.hpp"
+#include "src/core/net/transport/rudp/channel_handshake.hpp"
+#include "src/core/party/model/bridge_seats.hpp"
+#include "src/core/party/model/direct_link.hpp"
+#include "src/core/party/model/member_greeting.hpp"
+#include "src/core/party/model/own_peer.hpp"
 #include "src/core/party/model/voice_lifecycle.hpp"
 #include "src/core/psn/party/bridge_control.hpp"
 #include "src/core/psn/party/division.hpp"
+#include "src/core/psn/party/member_channels.hpp"
 #include "src/core/psn/party/member_data.hpp"
 #include "src/core/psn/party/session_message.hpp"
 #include "src/core/psn/party/signalling.hpp"
@@ -49,12 +56,14 @@ namespace libchiaking::party {
 
 /// @brief Runs one visit to a party's voice chat.
 ///
-/// The visit thread owns the lifecycle machine and everything the visit
-/// acquires; it carries out each effect and feeds back the result. A second
-/// thread listens on a push channel opened as the mobile app and hands the
-/// party's notifications to the visit thread. The public calls only queue
-/// commands. Destroying the object asks the visit to leave, waits up to
-/// leave_wait for it, then stops both threads.
+/// The visit thread owns the lifecycle machine, the direct-link machines
+/// and everything the visit acquires; it carries out each effect and feeds
+/// back the result. A second thread listens on a push channel opened as the
+/// mobile app and hands the party's notifications to the visit thread. A
+/// third, started once live, plays the party and sends the microphone every
+/// frame. The public calls only queue commands. Destroying the object asks
+/// the visit to leave, waits up to leave_wait for it, then stops the
+/// threads.
 class VoiceChat::Core {
  public:
   /// @brief The host's providers a visit uses. Every reference is borrowed
@@ -66,27 +75,18 @@ class VoiceChat::Core {
     platform::HttpProvider& http;
     /// @brief Opens the push channel.
     platform::WebSocketProvider& websocket;
-    /// @brief Opens the connection to the bridge.
+    /// @brief Opens the connections to the bridge and to members.
     platform::PeerConnectionProvider& peers;
     /// @brief Starts the threads and makes the locks.
     platform::ThreadingProvider& threading;
     /// @brief The monotonic clock every time is read from.
     const platform::ClockProvider& clock;
-    /// @brief Random bytes for the peer id and push context.
+    /// @brief Random bytes for the peer id, push context and RUDP counters.
     platform::SecureRandomProvider& random;
     /// @brief Receives log lines; may be null.
     platform::DiagnosticsProvider* log;
-    /// @brief EXPERIMENT: how long the direct path waits at each step.
-    struct DirectTimings {
-      /// @brief How long to wait for a member's own offer before offering
-      /// to them.
-      std::chrono::milliseconds offer_wait{std::chrono::seconds{5}};
-      /// @brief How long an interrupted direct connection may take to
-      /// recover before the member goes back to the bridge.
-      std::chrono::milliseconds recovery{std::chrono::seconds{5}};
-    };
-    /// @brief EXPERIMENT: the direct path's waits.
-    DirectTimings direct_timings{};
+    /// @brief How long the direct path to each member waits at each step.
+    direct_link::Timings direct_timings{};
   };
 
   /// @brief The STUN server a party's members use.
@@ -100,6 +100,10 @@ class VoiceChat::Core {
   static constexpr std::chrono::milliseconds frame_length{20};
   /// @brief How long the visit thread waits for work when idle.
   static constexpr std::chrono::milliseconds idle_wait{5};
+  /// @brief How long the join waits for the push connection.
+  static constexpr std::chrono::seconds push_wait{5};
+  /// @brief How long the push thread rests before connecting again.
+  static constexpr std::chrono::seconds push_retry{3};
   /// @brief Microphone blocks queued before the oldest is dropped.
   static constexpr std::size_t microphone_capacity = 8;
   /// @brief Received packets queued for the audio thread before the oldest
@@ -115,12 +119,14 @@ class VoiceChat::Core {
   static constexpr std::chrono::milliseconds voice_idle{1000};
   /// @brief How long a member shows as talking after a loud frame.
   static constexpr std::chrono::milliseconds talking_hold{400};
-  /// @brief The peak sample above which a frame counts as speech.
-  static constexpr std::int32_t talking_peak = 1500;
-  /// @brief How often a control channel's waiting side says hello.
-  static constexpr std::chrono::seconds hello_interval{3};
-  /// @brief What both sides of a control channel say first.
-  static constexpr std::string_view hello = "hello";
+  /// @brief The RTP payload type of the user's direct offers.
+  static constexpr std::uint8_t direct_payload_type = 96;
+  /// @brief The Opus clock rate of the user's direct offers.
+  static constexpr std::uint32_t direct_clock_rate = 16000;
+  /// @brief Connection events handled per connection and pass.
+  static constexpr int most_events = 64;
+  /// @brief Events handled per direct connection and pass.
+  static constexpr int most_direct_events = 32;
   /// @brief The locale sent when the account states none.
   static constexpr std::string_view default_locale = "en-US";
   /// @brief The visit's only attempt id.
@@ -145,7 +151,7 @@ class VoiceChat::Core {
   /// @param ports The host's providers.
   /// @param listener Receives status and audio.
   Core(Ports ports, VoiceChatListener& listener);
-  /// @brief Leaves the party and stops both threads.
+  /// @brief Leaves the party and stops the threads.
   ~Core();
   /// @brief Not copyable.
   Core(const Core&) = delete;
@@ -199,24 +205,84 @@ class VoiceChat::Core {
     std::string online_id;
     /// @brief Their published properties.
     psn::party::MemberData data;
-    /// @brief Their party core peer id, once their user table arrived.
+    /// @brief Their party peer id, once their user table arrived.
     std::string peer_id;
     /// @brief Their signalling version from their user table.
     std::uint32_t signalling_version{};
-    /// @brief Whether this side's user table was sent to them.
+    /// @brief Whether the user's table was sent to them through PSN.
     bool told{};
   };
 
-  /// @brief A control channel to one member through the bridge.
-  struct ControlChannel {
+  /// @brief A member greeting channel on the bridge connection.
+  struct GreetingChannel {
+    /// @brief Starts a greeting.
+    ///
+    /// @param owner The member's seat; empty until known.
+    /// @param opener Which side opened the channel.
+    GreetingChannel(std::string owner, member_greeting::Opener opener)
+        : seat(std::move(owner)), greeting(opener) {}
+
     /// @brief The member's seat, once known.
     std::string seat;
-    /// @brief Whether this side waits for a hello rather than sending them.
-    bool answers_hello{};
-    /// @brief Whether anything arrived on it.
-    bool established{};
-    /// @brief When this side last said hello.
-    std::optional<std::chrono::microseconds> said_hello;
+    /// @brief Who says hello and when the user's table goes out.
+    member_greeting::MemberGreeting greeting;
+  };
+
+  /// @brief The RUDP exchange on one member data channel.
+  struct RudpChannel {
+    /// @brief Starts an idle exchange.
+    ///
+    /// @param own_id The 4 bytes the user names its side by.
+    /// @param counter The user's counter.
+    /// @param pace When the user sends its init.
+    RudpChannel(net::transport::rudp::ChannelHandshakeId own_id,
+                std::uint16_t counter,
+                net::transport::rudp::channel_handshake::Pace pace)
+        : id(own_id), handshake(counter, pace) {}
+
+    /// @brief The 4 bytes the user names its side by.
+    net::transport::rudp::ChannelHandshakeId id;
+    /// @brief The handshake.
+    net::transport::rudp::channel_handshake::ChannelHandshake handshake;
+  };
+  /// @brief RUDP exchanges on one connection, by stream.
+  using RudpChannels = std::map<std::uint16_t, RudpChannel>;
+
+  /// @brief The direct path to one member, beside the bridge.
+  struct DirectPath {
+    /// @brief Starts an untried path.
+    ///
+    /// @param who The member.
+    /// @param timings How long each step may take.
+    /// @param first_seen When the member was first seen without a path.
+    DirectPath(psn::party::PartyMember who, direct_link::Timings timings,
+               std::chrono::microseconds first_seen)
+        : member(who), link(timings, first_seen) {}
+
+    /// @brief The member.
+    psn::party::PartyMember member;
+    /// @brief Where the path stands and what it decides.
+    direct_link::DirectLink link;
+    /// @brief The connection; null while none is open. Shared with the
+    /// audio thread while it sends.
+    std::shared_ptr<platform::PeerConnection> connection;
+    /// @brief The line the user's audio goes out on, when the connection
+    /// has one.
+    std::optional<platform::PeerAudioLine> line;
+    /// @brief The RUDP exchanges on the connection's channels.
+    RudpChannels rudp;
+    /// @brief The connection's open channels, by stream; when the last one
+    /// closes the member has left.
+    std::set<std::uint16_t> channels;
+  };
+
+  /// @brief Whose member channel a bridge connection stream is, and what it
+  /// carries. Plain data.
+  struct MemberStream {
+    /// @brief The member's seat; empty until known.
+    std::string seat;
+    /// @brief What the channel carries.
+    psn::party::ChannelLane lane{psn::party::ChannelLane::greeting};
   };
 
   /// @brief A received audio packet and where it came from.
@@ -242,7 +308,7 @@ class VoiceChat::Core {
     std::optional<std::int64_t> next;
     /// @brief When the last packet arrived.
     std::chrono::microseconds heard{};
-    /// @brief The seat whose audio this is, when the offer named it.
+    /// @brief The seat whose audio this is, when known.
     std::string seat;
     /// @brief Decoded samples not yet played.
     std::deque<std::int16_t> pcm;
@@ -252,7 +318,7 @@ class VoiceChat::Core {
   void run();
   /// @brief The push thread's body.
   void listen();
-  /// @brief Carries out queued effects until none are left.
+  /// @brief Carries out queued lifecycle effects until none are left.
   void drive();
   /// @brief Feeds an event to the machine and refreshes the status.
   ///
@@ -267,6 +333,10 @@ class VoiceChat::Core {
 
   /// @brief Waits for the push connection, or for leaving to be asked,
   /// then makes the push context a membership names.
+  ///
+  /// The membership is made only after the push connection is up: a push
+  /// connection that comes up after the membership exists replaces the
+  /// device's push session, and PSN drops the new membership with it.
   ///
   /// @return The push context, or nothing when no random bytes came.
   auto push_context() -> std::optional<std::string>;
@@ -283,20 +353,24 @@ class VoiceChat::Core {
   void join_party();
   /// @brief Reads the party and feeds PartyRead.
   void read_party();
+  /// @brief Writes the user's `customData3` once, after the first read.
+  void publish_presence();
   /// @brief Creates a bridge.
   void create_bridge();
   /// @brief Publishes the created bridge.
   void publish_bridge();
   /// @brief Takes a seat on the bridge.
   void take_seat();
-  /// @brief Opens the connection and answers the seat's offer.
+  /// @brief Opens the connection and answers the seat's offer, holding the
+  /// bridge's candidates back until the answer is posted.
   void answer_offer();
   /// @brief Sends the bridge its configuration.
   void configure();
   /// @brief Starts the audio.
   void start_audio();
-  /// @brief Refreshes the party, tells members where the user sits and
-  /// subscribes to their audio.
+  /// @brief Refreshes the party, tells members where the user sits,
+  /// subscribes to the audio of those not heard directly, and opens the
+  /// user's member channels to every seat.
   void sync_members();
   /// @brief Gives back everything acquired.
   void clean_up();
@@ -305,7 +379,7 @@ class VoiceChat::Core {
   ///
   /// @param command The command.
   void handle(Command command);
-  /// @brief Handles one connection event.
+  /// @brief Handles one bridge connection event.
   ///
   /// @param event The event.
   void handle(platform::PeerEvent event);
@@ -313,11 +387,19 @@ class VoiceChat::Core {
   ///
   /// @param text The message.
   void handle_bridge(std::string_view text);
-  /// @brief Handles a message on a control channel.
+  /// @brief Handles a text message on a greeting channel.
   ///
   /// @param stream The channel.
   /// @param text The message.
-  void handle_control(std::uint16_t stream, std::string_view text);
+  void handle_greeting(std::uint16_t stream, std::string_view text);
+  /// @brief Takes a member channel on the bridge connection closing as a
+  /// sign the member may have left: forgets the stream and, once a lane or
+  /// the whole seat has no open stream left, what was opened towards it, so
+  /// it is opened again should the member stay; the party is read again
+  /// once this pass of events is handled.
+  ///
+  /// @param stream The channel.
+  void forget_member_channel(std::uint16_t stream);
   /// @brief Handles a party core packet from a member.
   ///
   /// @param packet The packet.
@@ -330,10 +412,6 @@ class VoiceChat::Core {
   ///
   /// @param lines The lines as answered.
   void adopt_sending_line(const std::vector<platform::PeerAudioLine>& lines);
-  /// @brief The track id the user's audio is sent and announced with.
-  ///
-  /// @return `<peer id>_<account id>_CELT/40`.
-  auto track_name() const -> std::string;
   /// @brief Answers a new offer from the bridge.
   ///
   /// @param offer The offer.
@@ -350,7 +428,11 @@ class VoiceChat::Core {
   auto send_signalling(const psn::party::PartyMember& to,
                        psn::party::DivisionType type, std::string_view text)
       -> bool;
-  /// @brief Writes this side's user table.
+  /// @brief Writes the user's table.
+  ///
+  /// Over the bridge a member names its voice `voice_chat`, with no line or
+  /// stream id; the bridge, not the description, ties it to the member's
+  /// seat.
   ///
   /// @return The JSON text.
   auto own_user_table() -> std::string;
@@ -358,21 +440,71 @@ class VoiceChat::Core {
   ///
   /// @return False when PSN refused them.
   auto publish_member_data() -> bool;
-  /// @brief Opens the control channels this side is to open.
+  /// @brief Opens a greeting channel to each member with a seat and a
+  /// higher peer id that has none yet.
   void open_control_channels();
+  /// @brief Opens the user's side of a member channel the bridge pairs by
+  /// seat.
+  ///
+  /// @param channel The channel as the member announced it, labelled with
+  ///     the user's seat.
+  void open_member_channel(const psn::party::BridgeDataChannel& channel);
   /// @brief Sends a request on the bridge channel.
   ///
   /// @param request The request.
   /// @return False when it could not be sent.
   auto send_bridge(const psn::party::BridgeControl::Request& request) -> bool;
-  /// @brief Sends text on a data channel.
+  /// @brief Sends text on a bridge connection data channel.
   ///
   /// @param stream The channel.
   /// @param text The text.
   void send_text(std::uint16_t stream, std::string_view text);
+  /// @brief Carries out what a greeting asked for.
+  ///
+  /// @param stream The channel.
+  /// @param channel The greeting.
+  void run_greeting(std::uint16_t stream, GreetingChannel& channel);
+  /// @brief Lets each member greeting channel say hello when due.
+  void say_hellos();
 
-  /// @brief Stops the audio thread if it runs and waits
-  /// for it.
+  /// @brief The RUDP exchange on a channel, made with a fresh counter and
+  /// id on first use.
+  ///
+  /// @param channels The connection's exchanges.
+  /// @param stream The channel.
+  /// @param pace When the user sends its init on it.
+  /// @return The exchange.
+  auto rudp_channel(RudpChannels& channels, std::uint16_t stream,
+                    net::transport::rudp::channel_handshake::Pace pace)
+      -> RudpChannel&;
+  /// @brief Answers an RUDP packet on a member channel.
+  ///
+  /// @param connection The connection the channel is on.
+  /// @param channels The connection's exchanges.
+  /// @param stream The channel.
+  /// @param data The message.
+  /// @param pace When the user sends its init on the channel.
+  /// @return Whether it was an RUDP packet.
+  auto handle_rudp(platform::PeerConnection& connection, RudpChannels& channels,
+                   std::uint16_t stream, std::span<const std::byte> data,
+                   net::transport::rudp::channel_handshake::Pace pace) -> bool;
+  /// @brief Sends the frames an RUDP exchange asked for.
+  ///
+  /// @param connection The connection the channel is on.
+  /// @param stream The channel.
+  /// @param channel The exchange.
+  void send_rudp(platform::PeerConnection& connection, std::uint16_t stream,
+                 RudpChannel& channel);
+  /// @brief Feeds an event to every bridge RUDP exchange, or to the one on
+  /// a seat's channel, and sends what they ask for.
+  ///
+  /// @tparam Event A handshake event type.
+  /// @param event The event.
+  /// @param seat The seat whose channel takes it; every channel when empty.
+  template <class Event>
+  void tell_rudp(const Event& event, std::string_view seat);
+
+  /// @brief Stops the audio thread if it runs and waits for it.
   void stop_audio();
   /// @brief The audio thread's body: every frame it takes the received
   /// packets, plays the mix and sends the microphone.
@@ -381,7 +513,8 @@ class VoiceChat::Core {
   ///
   /// @param arrival The packet and where it came from.
   void receive_audio(Arrival arrival);
-  /// @brief Moves the packets handed over into their voices' buffers.
+  /// @brief Moves the packets handed over into their voices' buffers,
+  /// dropping the bridge's audio of members heard directly.
   void absorb_arrivals();
   /// @brief Decodes a voice's due packets until a frame of samples is ready,
   /// putting silence in place of a lost packet.
@@ -390,10 +523,61 @@ class VoiceChat::Core {
   void fill(Voice& voice);
   /// @brief Mixes one frame of every voice and hands it to the listener.
   void play_frame();
-  /// @brief Encodes and sends the queued microphone blocks.
+  /// @brief Encodes the next queued microphone block and sends it on the
+  /// bridge line and every direct line, with its audio level.
   void send_microphone_frames();
-  /// @brief Says hello on control channels whose turn it is.
-  void say_hellos();
+
+  /// @brief The direct path to a member, made untried on first use.
+  ///
+  /// @param member The member.
+  /// @return The path.
+  auto direct_path(const psn::party::PartyMember& member) -> DirectPath&;
+  /// @brief Makes paths for members newly seen, handles each direct
+  /// connection's events and lets each path's deadlines and offer wait run.
+  void poll_directs();
+  /// @brief Handles one direct connection event.
+  ///
+  /// @param path The path.
+  /// @param event The event.
+  void handle_direct(DirectPath& path, platform::PeerEvent event);
+  /// @brief Feeds an event to a path's machine and carries out its effects.
+  ///
+  /// @tparam Event A direct-link event type.
+  /// @param path The path.
+  /// @param event The event.
+  template <class Event>
+  void feed_direct(DirectPath& path, const Event& event);
+  /// @brief Carries out a path's queued effects until none are left.
+  ///
+  /// @param path The path.
+  void drive_direct(DirectPath& path);
+  /// @brief Opens a direct connection and offers it.
+  ///
+  /// @param path The path.
+  /// @param attempt_id The attempt the connection belongs to.
+  void open_offer(DirectPath& path, std::uint64_t attempt_id);
+  /// @brief Opens a direct connection and answers the member's offer.
+  ///
+  /// @param path The path.
+  /// @param attempt_id The attempt the connection belongs to.
+  /// @param sdp The member's offer.
+  void open_answer(DirectPath& path, std::uint64_t attempt_id,
+                   std::string_view sdp);
+  /// @brief Hands the audio thread the direct lines the microphone also goes
+  /// out on and the bridge seats of members heard directly.
+  void refresh_direct_senders();
+  /// @brief Works out the members' seats on the user's bridge.
+  ///
+  /// @return The seats.
+  auto bridge_seats() const -> BridgeSeats;
+  /// @brief Refreshes the direct senders and, when live, sends the bridge
+  /// the seats to exchange audio with, without reading the party.
+  void resend_exchange();
+  /// @brief Names a member in the log by the end of their account id.
+  ///
+  /// @param account_id The member.
+  /// @return `member ...` and the last five digits.
+  static auto member_tag(std::uint64_t account_id) -> std::string;
 
   /// @brief Rebuilds the status from what the visit knows and reports it
   /// when it changed.
@@ -425,7 +609,7 @@ class VoiceChat::Core {
   std::string language_;
   /// @brief The user as the party core names them.
   psn::party::PartyMember me_;
-  /// @brief Cancels requests and stops both threads.
+  /// @brief Cancels requests and stops the threads.
   platform::StopSource stop_;
 
   /// @brief Guards the commands, the microphone queue and the status.
@@ -444,6 +628,9 @@ class VoiceChat::Core {
   bool muted_{};
   /// @brief Whether the audio is running.
   bool audio_live_{};
+  /// @brief Whether the push connection was tried, so the join can follow
+  /// it.
+  bool push_ready_{};
 
   /// @brief The lifecycle's effects and counters.
   voice_lifecycle::LifecycleContext context_;
@@ -454,12 +641,14 @@ class VoiceChat::Core {
   /// @brief When the current step must have finished.
   std::chrono::microseconds deadline_{};
 
-  /// @brief This side's party core peer id.
-  std::string peer_id_;
+  /// @brief The names the user goes by; set by start().
+  std::optional<OwnPeer> own_;
   /// @brief The user's published properties.
   psn::party::MemberData data_;
   /// @brief Whether PSN lists the user in the party.
   bool joined_{};
+  /// @brief Whether `customData3` was written.
+  bool presence_published_{};
   /// @brief The other members, by account id.
   std::map<std::uint64_t, Member> members_;
   /// @brief The bridge service's base URL, once looked up.
@@ -485,16 +674,37 @@ class VoiceChat::Core {
   psn::party::BridgeControl control_;
   /// @brief Configuration requests not yet answered.
   std::set<std::uint64_t> configuring_;
-  /// @brief Control channels, by stream.
-  std::map<std::uint16_t, ControlChannel> control_channels_;
-  /// @brief Seats a control channel was opened towards.
+  /// @brief Greeting channels on the bridge connection, by stream.
+  std::map<std::uint16_t, GreetingChannel> greetings_;
+  /// @brief Labels and seats a member channel was opened towards. A lane's
+  /// label is forgotten once none of its streams is open, and the seat once
+  /// none of the seat's streams is.
   std::set<std::string> opened_towards_;
+  /// @brief The open member channels on the bridge connection, by stream.
+  std::map<std::uint16_t, MemberStream> member_streams_;
+  /// @brief Seats the bridge reported deleted, or whose channels it deleted;
+  /// no channel is opened towards them again.
+  std::set<std::string> departed_seats_;
+  /// @brief Whether the party is to be read again once this pass of events
+  /// is handled, so several closing channels cause one read.
+  bool reread_due_{};
+  /// @brief RUDP exchanges on the bridge connection's member channels.
+  RudpChannels rudp_;
+  /// @brief The RUDP channel to each member's seat, by seat.
+  std::map<std::string, std::uint16_t> rudp_streams_;
+  /// @brief Whether any member's user table arrived, after which the user
+  /// answers a member's RUDP init with its own.
+  bool tables_heard_{};
   /// @brief Writes signalling messages.
   psn::party::Signalling signalling_;
   /// @brief Packets sent to each member, by account id.
   std::map<std::uint64_t, std::uint32_t> sent_packets_;
   /// @brief Joins each member's divided messages, by account id.
   std::map<std::uint64_t, psn::party::Division> divisions_;
+  /// @brief The direct path to each member, by account id. A path stays
+  /// after its connection is dropped, so it keeps its attempt count and is
+  /// not offered again until the member asks.
+  std::map<std::uint64_t, DirectPath> directs_;
 
   /// @brief Encodes the microphone.
   std::optional<media::VoiceEncoder> encoder_;
@@ -517,213 +727,19 @@ class VoiceChat::Core {
   std::map<std::string, std::chrono::microseconds> talking_until_;
   /// @brief Until when the user shows as talking.
   std::chrono::microseconds talking_self_until_{};
+  /// @brief The connected direct lines the microphone also goes out on.
+  /// Guarded by #audio_mutex_.
+  std::vector<std::pair<std::shared_ptr<platform::PeerConnection>,
+                        platform::PeerAudioLine>>
+      direct_senders_;
+  /// @brief The bridge seats of members heard directly, whose bridge audio
+  /// is not played. Guarded by #audio_mutex_.
+  std::set<std::string> direct_seats_;
 
   /// @brief The visit thread.
   platform::Thread visit_thread_;
   /// @brief The push thread.
   platform::Thread push_thread_;
-  /// @brief EXPERIMENT: reads the party every 250 ms after joining.
-  platform::Thread watch_thread_;
-  /// @brief EXPERIMENT: the watch loop.
-  void watch_membership();
-  /// @brief EXPERIMENT: this side's RUDP state on one channel.
-  struct RudpState {
-    /// @brief This side's counter.
-    std::uint16_t counter{};
-    /// @brief This side's 12-byte handshake.
-    std::array<std::byte, 12> handshake{};
-    /// @brief Whether the handshake completed.
-    bool established{};
-    /// @brief Whether the member's init arrived.
-    bool their_init{};
-    /// @brief The member's counter from its init.
-    std::uint16_t their_counter{};
-    /// @brief Whether this side sent its init.
-    bool sent_init{};
-  };
-  /// @brief EXPERIMENT: microphone level over the last second.
-  std::int32_t mic_peak_{};
-  /// @brief EXPERIMENT: microphone blocks in the last second.
-  int mic_blocks_{};
-  /// @brief EXPERIMENT: encoded bytes in the last second.
-  std::size_t mic_bytes_{};
-  /// @brief EXPERIMENT: the RUDP channel to each member's seat.
-  std::map<std::string, std::uint16_t> rudp_streams_;
-  /// @brief Whether the party push connection was tried, so the join can
-  /// follow it. Guarded by mutex_.
-  bool push_ready_{};
-  /// @brief EXPERIMENT: whether customData3 was written.
-  bool presence_published_{};
-  /// @brief EXPERIMENT: writes customData3 as the PS App does.
-  void publish_presence();
-  /// @brief EXPERIMENT: this side's device id as the party lists it.
-  std::string device_peer_id_;
-  /// @brief EXPERIMENT: whether a member's user table arrived.
-  bool members_have_table_{};
-  /// @brief EXPERIMENT: answers a member's RUDP handshake.
-  ///
-  /// @param connection The connection the channel is on.
-  /// @param states This side's RUDP state on the connection's channels.
-  /// @param stream The channel.
-  /// @param data The message.
-  /// @param greet_at_once Whether to send this side's init as soon as the
-  ///     member's arrives, as on a direct connection, rather than once user
-  ///     tables are exchanged.
-  /// @return Whether it was an RUDP packet.
-  auto answer_rudp(platform::PeerConnection& connection,
-                   std::map<std::uint16_t, RudpState>& states,
-                   std::uint16_t stream, std::span<const std::byte> data,
-                   bool greet_at_once) -> bool;
-  /// @brief EXPERIMENT: the RUDP state of a channel, seeded on first use.
-  auto rudp_state(std::map<std::uint16_t, RudpState>& states,
-                  std::uint16_t stream) -> RudpState&;
-  /// @brief EXPERIMENT: sends one RUDP frame on a channel.
-  void send_rudp(platform::PeerConnection& connection, std::uint16_t stream,
-                 unsigned frame_type, std::vector<std::byte> payload,
-                 std::string_view what);
-  /// @brief EXPERIMENT: sends this side's RUDP init once the member's arrived.
-  void start_rudp(platform::PeerConnection& connection,
-                  std::map<std::uint16_t, RudpState>& states,
-                  std::uint16_t stream);
-  /// @brief EXPERIMENT: this side's RUDP state on each channel.
-  std::map<std::uint16_t, RudpState> rudp_;
-  /// @brief Opens a channel another seat set up through the bridge.
-  ///
-  /// @param channel The channel the bridge announced.
-  void open_member_channel(const psn::party::BridgeDataChannel& channel);
-
-  /// @brief EXPERIMENT: where the direct path to one member stands.
-  enum class DirectStage : std::uint8_t {
-    /// @brief Offering or answering; the member is still heard through the
-    /// bridge.
-    connecting,
-    /// @brief ICE and DTLS completed. Once the member's audio arrives on a
-    /// connection with a line of the user's, the member is heard on the
-    /// direct line only and left out of the bridge exchange.
-    connected,
-    /// @brief The connection lost ICE after connecting; the member is heard
-    /// through the bridge again until it recovers or the recovery wait ends.
-    interrupted,
-    /// @brief No direct connection; the member is heard through the bridge.
-    bridged,
-  };
-
-  /// @brief EXPERIMENT: the direct path to one member, beside the bridge.
-  struct DirectLink {
-    /// @brief The member.
-    psn::party::PartyMember member;
-    /// @brief The connection; null once dropped. Shared with the audio thread
-    /// while it sends.
-    std::shared_ptr<platform::PeerConnection> connection;
-    /// @brief The line the user's audio goes out on.
-    std::optional<platform::PeerAudioLine> line;
-    /// @brief Whether this side made the offer.
-    bool offering{};
-    /// @brief Where the path stands.
-    DirectStage stage{DirectStage::bridged};
-    /// @brief When the attempt started.
-    std::chrono::microseconds started{};
-    /// @brief When the connection was interrupted, while it is.
-    std::chrono::microseconds interrupted_at{};
-    /// @brief Whether the member's audio arrived on this connection.
-    bool heard{};
-    /// @brief The attempt count both sides repeat in topology messages: the
-    /// current attempt's while one runs, the next one's after falling back.
-    /// A topology message with a lower count is stale and ignored; a higher
-    /// one is adopted.
-    std::int32_t retry_count{};
-    /// @brief RTP packets received.
-    std::size_t media_packets{};
-    /// @brief This side's RUDP state on the connection's channels.
-    std::map<std::uint16_t, RudpState> rudp;
-  };
-  /// @brief EXPERIMENT: how long a direct attempt may take to connect.
-  static constexpr std::chrono::seconds direct_deadline{18};
-  /// @brief EXPERIMENT: when each member was first seen without a direct
-  /// connection, by account id.
-  std::map<std::uint64_t, std::chrono::microseconds> direct_seen_;
-  /// @brief EXPERIMENT: the connected direct lines the microphone also goes
-  /// out on. Guarded by audio_mutex_.
-  std::vector<std::pair<std::shared_ptr<platform::PeerConnection>,
-                        platform::PeerAudioLine>>
-      direct_senders_;
-  /// @brief EXPERIMENT: the bridge seats of members connected directly, whose
-  /// bridge audio is not played. Guarded by audio_mutex_.
-  std::set<std::string> direct_seats_;
-  /// @brief EXPERIMENT: hands the audio thread the connected direct lines and
-  /// the bridge seats they replace.
-  void refresh_direct_senders();
-  /// @brief EXPERIMENT: whether a link carries its member's audio both ways,
-  /// so the bridge is not to.
-  ///
-  /// @param link The link.
-  /// @return True while connected with a line of the user's and the
-  ///     member's audio arrived on it.
-  static auto carries(const DirectLink& link) -> bool;
-  /// @brief EXPERIMENT: whether a member is heard directly.
-  ///
-  /// @param account_id The member.
-  /// @return True while their link carries them.
-  auto connected_directly(std::uint64_t account_id) const -> bool;
-  /// @brief EXPERIMENT: the lowest attempt count a member's topology message
-  /// may carry to be acted on.
-  ///
-  /// @param account_id The member.
-  /// @return Their path's count, or zero before any attempt.
-  auto expected_retry_count(std::uint64_t account_id) const -> std::int32_t;
-  /// @brief EXPERIMENT: the members' seats on the user's bridge.
-  struct BridgeSeats {
-    /// @brief Every known seat, for the member channels.
-    std::vector<std::string> all;
-    /// @brief The seats the bridge is to exchange audio with: those of
-    /// members not heard directly.
-    std::vector<std::string> exchanged;
-  };
-  /// @brief EXPERIMENT: works out the members' seats on the user's bridge.
-  ///
-  /// @return The seats.
-  auto bridge_seats() const -> BridgeSeats;
-  /// @brief EXPERIMENT: hands the audio thread the direct lines and seats and
-  /// sends the bridge the seats to exchange with, without reading the party.
-  void resend_exchange();
-  /// @brief EXPERIMENT: direct connections, by account id. An entry stays
-  /// after its connection is dropped, so a member is offered to once until
-  /// they ask to reconnect.
-  std::map<std::uint64_t, DirectLink> directs_;
-  /// @brief EXPERIMENT: starts a direct connection by offering.
-  ///
-  /// @param member The member.
-  /// @param retry_count The attempt count.
-  void offer_direct(const psn::party::PartyMember& member,
-                    std::int32_t retry_count);
-  /// @brief EXPERIMENT: answers a member's direct offer.
-  ///
-  /// @param offer The offer.
-  void answer_direct(const psn::party::SdpExchange& offer);
-  /// @brief EXPERIMENT: handles each direct connection's events and drops
-  /// those that missed their deadline.
-  void poll_directs();
-  /// @brief EXPERIMENT: handles one direct connection event.
-  ///
-  /// @param link The connection.
-  /// @param event The event.
-  void handle_direct(DirectLink& link, platform::PeerEvent event);
-  /// @brief EXPERIMENT: closes a direct connection and goes back to the
-  /// bridge for the member, resending the bridge exchange when the link
-  /// carried them.
-  ///
-  /// @param link The connection.
-  /// @param why Logged.
-  /// @param fallback_code When set, tells the member to use the bridge with
-  ///     this failure code and moves the path to its next attempt count.
-  void drop_direct(DirectLink& link, std::string_view why,
-                   std::optional<std::int32_t> fallback_code);
-  /// @brief EXPERIMENT: tells a member to use the bridge with the path's
-  /// attempt count, then moves the path to its next count.
-  ///
-  /// @param link The path.
-  /// @param code The failure code.
-  void send_bridge_fallback(DirectLink& link, std::int32_t code);
 };
 
 }  // namespace libchiaking::party

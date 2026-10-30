@@ -112,6 +112,8 @@ class Signalling {
   /// @brief Writes an agreement to use the bridge.
   ///
   /// @param retry_count The other member's attempt count, repeated.
+  /// @param code The failure code: bridge_fallback_code, or
+  ///     unanswered_offer_code when an offer went unanswered.
   /// @return The JSON text.
   [[nodiscard]] auto bridge_fallback(
       std::int32_t retry_count, std::int32_t code = bridge_fallback_code)

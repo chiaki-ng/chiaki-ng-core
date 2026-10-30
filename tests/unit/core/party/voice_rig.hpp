@@ -48,7 +48,8 @@ constexpr std::string_view bridge_base =
 
 class LockedHttp final : public pf::HttpProvider {
  public:
-  LockedHttp(test_support::psn::FakeHttp& inner, pf::ThreadingProvider& threading)
+  LockedHttp(test_support::psn::FakeHttp& inner,
+             pf::ThreadingProvider& threading)
       : inner_(inner), mutex_(threading) {}
 
   auto perform(const pf::HttpRequest& request, const pf::StopToken& stop)
@@ -157,7 +158,8 @@ class FakePush final : public pf::WebSocketProvider {
   auto connect(const pf::WebSocketRequest&, const pf::StopToken&)
       -> libchiaking::Expected<std::unique_ptr<pf::WebSocketConnection>,
                                pf::WebSocketError> override {
-    if (!enabled) return libchiaking::unexpected(pf::WebSocketError::unsupported);
+    if (!enabled)
+      return libchiaking::unexpected(pf::WebSocketError::unsupported);
     return std::unique_ptr<pf::WebSocketConnection>{
         std::make_unique<PushLine>(inbox_)};
   }
@@ -256,12 +258,14 @@ class FakeConnection final : public pf::PeerConnection {
     return static_cast<std::uint16_t>(bridge_stream + 2 * labels.size());
   }
 
-  auto send_message(std::uint16_t stream, std::span<const std::byte> data, bool)
+  auto send_message(std::uint16_t stream, std::span<const std::byte> data,
+                    bool binary)
       -> libchiaking::Expected<void, pf::PeerConnectionError> override {
     pf::Lock lock{mutex_};
     const std::string text(reinterpret_cast<const char*>(data.data()),
                            data.size());
     sent.push_back(text);
+    messages.push_back(Sent{.stream = stream, .binary = binary, .text = text});
     if (stream == bridge_stream) {
       const auto at = text.find(R"("id":)");
       EXPECT_NE(at, std::string::npos);
@@ -295,6 +299,12 @@ class FakeConnection final : public pf::PeerConnection {
     *gone = true;
   }
 
+  void push_all(std::vector<pf::PeerEvent> events) {
+    pf::Lock lock{mutex_};
+    for (auto& event : events) events_.push_back(std::move(event));
+    ready_.notify_all();
+  }
+
   void push(pf::PeerEvent event) {
     pf::Lock lock{mutex_};
     events_.push_back(std::move(event));
@@ -306,11 +316,34 @@ class FakeConnection final : public pf::PeerConnection {
     return sent;
   }
 
+  struct Sent {
+    std::uint16_t stream{};
+    bool binary{};
+    std::string text;
+  };
+
+  auto messages_on(std::uint16_t stream) -> std::vector<Sent> {
+    pf::Lock lock{mutex_};
+    std::vector<Sent> found;
+    for (const auto& message : messages)
+      if (message.stream == stream) found.push_back(message);
+    return found;
+  }
+
+  auto answer_count() -> std::size_t {
+    pf::Lock lock{mutex_};
+    return answers.size();
+  }
+
+  auto labels_copy() -> std::vector<std::string> {
+    pf::Lock lock{mutex_};
+    return labels;
+  }
+
   auto audio_sent() -> std::size_t {
     pf::Lock lock{mutex_};
     return timestamps.size();
   }
-
 
   static auto bytes(std::string_view text) -> std::vector<std::byte> {
     std::vector<std::byte> result(text.size());
@@ -326,6 +359,7 @@ class FakeConnection final : public pf::PeerConnection {
   std::vector<std::string> candidates;
   std::vector<std::string> labels;
   std::vector<std::string> sent;
+  std::vector<Sent> messages;
   std::vector<std::uint32_t> timestamps;
   bool closed{};
   bool lineless{};
@@ -488,7 +522,7 @@ inline auto party_event(std::string_view data_type) -> std::string {
 
 template <class Ready>
 inline auto eventually(pf::ThreadingProvider& threading,
-                const pf::ClockProvider& clock, Ready ready) -> bool {
+                       const pf::ClockProvider& clock, Ready ready) -> bool {
   pf::Sleeper sleeper{threading, clock};
   for (int tries = 0; tries < 500 && !ready(); ++tries)
     static_cast<void>(sleeper.sleep_for(std::chrono::milliseconds{10}));
@@ -552,8 +586,8 @@ struct Rig {
   FakePeers peers{signed_in.threading, signed_in.steady};
   Recorder recorder{signed_in.threading, signed_in.steady};
   std::shared_ptr<libchiaking::users::PsUser> user;
-  VoiceChat::Core::Ports::DirectTimings timings{
-      .offer_wait = std::chrono::hours{1}};
+  libchiaking::party::direct_link::Timings timings{.offer_wait =
+                                                       std::chrono::hours{1}};
 
   auto ports() -> VoiceChat::Core::Ports {
     return VoiceChat::Core::Ports{.user = *user,

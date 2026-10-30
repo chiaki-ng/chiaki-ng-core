@@ -55,14 +55,17 @@ enum class MemberDataRefusal : std::uint8_t {
 /// @brief One member's party properties.
 ///
 /// On the wire `customData4` is base64 of a JSON array of ten strings:
-/// index 2 talking in the party, 3 peer-to-peer refused, 4 the version, 5
+/// index 2 the voice chat flag, 3 peer-to-peer refused, 4 the version, 5
 /// microphone muted, 6 channel muted, 7 transcription, 8 the bridge seat as
 /// `bridge\npeer`; the rest are empty. Flags are `"1"` and `"0"`. A value.
 struct MemberData {
   /// @brief The longest decoded text accepted or written, in characters.
   static constexpr std::size_t most_text = 1024;
 
-  /// @brief Whether the member takes part in the party's voice chat.
+  /// @brief The voice chat flag as another member published it; read as
+  /// whether the member takes part in the voice chat. Its meaning is
+  /// unconfirmed: members set it from the moment they join, so encoded()
+  /// always writes voice_chat_flag, whatever this holds.
   bool talking{true};
   /// @brief Whether the member connects only through the bridge. A party
   /// with such a member uses the bridge for everyone.
@@ -104,8 +107,12 @@ struct MemberData {
  private:
   /// @brief The number of entries in the array.
   static constexpr std::size_t slot_count = 10;
-  /// @brief The entry of talking.
-  static constexpr std::size_t talking_slot = 2;
+  /// @brief The entry of the voice chat flag, whose meaning is
+  /// unconfirmed; read into talking.
+  static constexpr std::size_t voice_chat_slot = 2;
+  /// @brief What this library writes in voice_chat_slot: set, as members
+  /// write it from the moment they join.
+  static constexpr bool voice_chat_flag = true;
   /// @brief The entry of bridge_only.
   static constexpr std::size_t bridge_only_slot = 3;
   /// @brief The entry of version.

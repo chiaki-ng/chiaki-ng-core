@@ -52,8 +52,7 @@ TEST_F(PartySessionsRest, JoinsWithVoiceAndMemberData) {
   EXPECT_EQ(
       sent.body,
       R"({"members":[{"accountId":"me","platform":"me","voiceChatActivated":true,)"
-      R"("isOnShareScreen":false,"pushContexts":[{"contextId":"ctx-uuid"}],)"
-      R"("customData4":"WyIiXQ=="}]})");
+      R"("pushContexts":[{"contextId":"ctx-uuid"}],"customData4":"WyIiXQ=="}]})");
   EXPECT_EQ(sent.header("Authorization"),
             "Bearer " + std::string{RestRig::token});
   EXPECT_FALSE(sessions.join("bad/id", "ctx", "x", "en-GB"));

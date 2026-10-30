@@ -130,7 +130,7 @@ TEST_F(PartyCodecs, EncodesMemberData) {
   ASSERT_TRUE(size);
   EXPECT_EQ(
       std::string_view(reinterpret_cast<const char*>(decoded.data()), *size),
-      R"(["","","1","1","6.2.0","0","0","0","",""])");
+      R"(["","","1","0","6.2.0","0","0","0","",""])");
   EXPECT_TRUE(MemberData::read(*encoded) == joining);
 
   MemberData seated{
@@ -211,6 +211,16 @@ TEST_F(PartyCodecs, ReadsBridgeMessages) {
       R"({"category":"event","type":"peerCreated","payload":{"peerId":"p"}})");
   ASSERT_TRUE(event);
   EXPECT_EQ(std::get<BridgeEvent>(*event).type, "peerCreated");
+  const auto deleted = BridgeControl::read(
+      R"({"category":"event","type":"peerDeleted","payload":{"peer":{"peerId":"p-ps5"}}})");
+  ASSERT_TRUE(deleted);
+  EXPECT_EQ(std::get<BridgeEvent>(*deleted).peer_id, "p-ps5");
+  const auto channel_gone = BridgeControl::read(
+      R"({"category":"event","type":"dataChannelDeleted","payload":{"peer":)"
+      R"({"peerId":"p-ps5","dataChannelLabels":["p-me_0"]}}})");
+  ASSERT_TRUE(channel_gone);
+  EXPECT_EQ(std::get<BridgeEvent>(*channel_gone).peer_id, "p-ps5");
+  EXPECT_TRUE(std::get<BridgeEvent>(*event).peer_id.empty());
   EXPECT_FALSE(BridgeControl::read("hello"));
   EXPECT_FALSE(
       BridgeControl::read(R"({"category":"request","type":"x","id":1})"));
@@ -247,7 +257,8 @@ TEST_F(PartyCodecs, WritesAndReadsSignalling) {
           R"("users":[{"account_id":"1234567890123456789","platform":100001}],)"
           R"("medias":[{"user":{"account_id":"1234567890123456789","platform":100001},)"
           R"("media_records":[{"mid":"0","media_identifier":"t_CELT/40"}],)"
-          R"("msids":[")" + peer + R"("]}]}})");
+          R"("msids":[")" +
+          peer + R"("]}]}})");
   const auto bare = signalling.user_table(peer, "", mobile, std::nullopt);
   EXPECT_EQ(bare.find("bridge_peer_id"), std::string::npos);
   EXPECT_EQ(bare.find("medias"), std::string::npos);
@@ -281,8 +292,8 @@ TEST_F(PartyCodecs, WritesAndReadsDirectOffers) {
   Signalling signalling;
   const PartyMember other{.account_id = 42,
                           .platform = party_platform_mobile_app};
-  const auto offer = signalling.sdp_exchange(SdpKind::offer, mobile, other,
-                                             "v=0\r\ns=-\r\n");
+  const auto offer =
+      signalling.sdp_exchange(SdpKind::offer, mobile, other, "v=0\r\ns=-\r\n");
   EXPECT_EQ(
       offer,
       R"({"from":{"account_id":"1234567890123456789","platform":100001},)"

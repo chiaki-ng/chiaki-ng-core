@@ -68,7 +68,6 @@ auto ApiName::known() noexcept -> std::span<const Entry> {
       ApiName::Entry{"psn.session_manager.party_custom_message",
                      "PSN Message party member"},
       ApiName::Entry{"psn.session_manager.party_leave", "PSN Leave party"},
-      ApiName::Entry{"psn.rtc_bridge.base_url", "PSN Find voice bridge"},
       ApiName::Entry{"psn.rtc_bridge.create", "PSN Create voice bridge"},
       ApiName::Entry{"psn.rtc_bridge.take_seat", "PSN Join voice bridge"},
       ApiName::Entry{"psn.rtc_bridge.renew_offer",

@@ -14,8 +14,7 @@ namespace libchiaking::psn::party {
 auto MemberData::encoded() const -> std::optional<std::string> {
   std::array<std::string, slot_count> slots{};
   const auto flag = [](bool on) { return std::string{on ? "1" : "0"}; };
-  // EXPERIMENT: the PS App writes "1" here from the moment it joins.
-  slots[talking_slot] = flag(true);
+  slots[voice_chat_slot] = flag(voice_chat_flag);
   slots[bridge_only_slot] = flag(bridge_only);
   if (version)
     slots[version_slot] =
@@ -43,7 +42,7 @@ auto MemberData::read(std::string_view encoded)
   if (!slots) return unexpected(MemberDataRefusal::shape);
   slots->resize(std::max(slots->size(), slot_count));
   const auto& at = *slots;
-  MemberData data{.talking = at[talking_slot] == "1",
+  MemberData data{.talking = at[voice_chat_slot] == "1",
                   .bridge_only = at[bridge_only_slot] == "1",
                   .version = std::nullopt,
                   .microphone_muted = at[microphone_slot] == "1",

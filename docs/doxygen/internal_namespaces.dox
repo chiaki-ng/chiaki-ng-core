@@ -50,6 +50,13 @@
 /// @namespace libchiaking::party::voice_lifecycle
 /// @brief The state machine of one visit to a party's voice chat.
 ///
+/// @namespace libchiaking::party::direct_link
+/// @brief The state machine of the direct path to one party member, beside
+/// the voice bridge.
+///
+/// @namespace libchiaking::party::member_greeting
+/// @brief The state machine of one party member greeting channel.
+///
 /// @namespace libchiaking::psn::party
 /// @brief PSN parties' wire formats: session message packets,
 /// divided messages, member properties, signalling and the voice bridge's
@@ -256,6 +263,10 @@
 /// @namespace libchiaking::net::transport::rudp::handshake_lifecycle
 /// @brief The states, events and Boost.SML table of the RUDP init and cookie
 /// handshake.
+///
+/// @namespace libchiaking::net::transport::rudp::channel_handshake
+/// @brief The state machine of the RUDP handshake on a party member's data
+/// channel.
 
 /// @namespace libchiaking::net::nat
 /// @brief Getting through NATs: public address discovery, Remote Play hole

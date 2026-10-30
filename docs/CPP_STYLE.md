@@ -262,6 +262,10 @@ belongs in `adapters/`.
 | A request to the console over TCP | `src/core/net/protocol/remote_play/tcp_exchange.hpp` |
 | Moving control onto RUDP | `src/core/net/protocol/remote_play/rudp_switch.hpp` |
 | The RUDP handshake | `src/core/net/transport/rudp/rudp_handshake_lifecycle.hpp` |
+| The RUDP handshake on a party member's data channel | `src/core/net/transport/rudp/channel_handshake.hpp` |
+| A visit to a party's voice chat | `src/core/party/model/voice_lifecycle.hpp` |
+| The direct path to one party member | `src/core/party/model/direct_link.hpp` |
+| A party member's greeting channel | `src/core/party/model/member_greeting.hpp` |
 | The stream handshake | `src/core/net/protocol/remote_play/stream/active_handshake_lifecycle.hpp` |
 | A calibrated home stream | `src/core/net/protocol/remote_play/stream/local_start_lifecycle.hpp` |
 | Takion handshake and client | `src/core/net/protocol/takion/` |

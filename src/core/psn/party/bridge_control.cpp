@@ -153,6 +153,8 @@ auto BridgeControl::read(std::string_view text)
       envelope->type.view().empty())
     return std::nullopt;
   BridgeEvent event{.type = std::string{envelope->type.view()}};
+  if (envelope->payload && envelope->payload->peer)
+    event.peer_id = std::string{envelope->payload->peer->peer_id.view()};
   if (envelope->payload && envelope->payload->offer &&
       !envelope->payload->offer->sdp.view().empty())
     event.offer = converted(*envelope->payload->offer);
@@ -165,9 +167,8 @@ auto BridgeControl::read(std::string_view text)
         .peer_id = std::string{peer.peer_id.view()},
         .stream = channel.sid->value(),
         .label = std::string{channel.label.view()},
-        .channel_type = channel.channel_type
-                            ? channel.channel_type->value()
-                            : std::uint8_t{},
+        .channel_type = channel.channel_type ? channel.channel_type->value()
+                                             : std::uint8_t{},
         .reliability = channel.reliability_parameter
                            ? channel.reliability_parameter->value()
                            : std::uint32_t{}};

@@ -167,7 +167,6 @@ TEST(PeerConnection, AnswersAnOfferAndCarriesAudioAndMessages) {
   const auto answer = wait_for<pf::PeerAnswerReady>(connection);
   EXPECT_NE(answer.sdp.find("a=ssrc:" + std::to_string(line.ssrc)),
             std::string::npos);
-  // Only this host's track id: a peer refuses a section that names two.
   EXPECT_EQ(answer.sdp.find("their-track"), std::string::npos);
   offerer.peer->setRemoteDescription(rtc::Description(answer.sdp, "answer"));
   wait_connected(connection);
@@ -250,6 +249,44 @@ TEST(PeerConnection, AnswersAnOfferAndCarriesAudioAndMessages) {
             pf::PeerConnectionError::invalid_argument);
 }
 
+TEST(PeerConnection, AnnouncesAChannelReopenedOnTheStreamOfAClosedOne) {
+  auto provider = pf::make_peer_connection_provider(threading, steady);
+  ASSERT_TRUE(provider);
+  auto opened =
+      provider->open(pf::PeerConnectionProfile{.media_name = "chiaki"});
+  ASSERT_TRUE(opened);
+  auto& connection = **opened;
+  Offerer offerer;
+  ASSERT_TRUE(connection.answer(offerer.offer()));
+  const auto answer = wait_for<pf::PeerAnswerReady>(connection);
+  offerer.peer->setRemoteDescription(rtc::Description(answer.sdp, "answer"));
+  wait_connected(connection);
+  const auto bridge = wait_for<pf::PeerChannelOpened>(connection);
+  EXPECT_EQ(bridge.label, "bridge");
+
+  rtc::DataChannelInit init;
+  init.id = 11;
+  auto first = offerer.peer->createDataChannel("seat_0", init);
+  const auto announced = wait_for<pf::PeerChannelOpened>(connection);
+  EXPECT_EQ(announced.label, "seat_0");
+  EXPECT_EQ(announced.stream, 11);
+  first->close();
+  EXPECT_EQ(wait_for<pf::PeerChannelClosed>(connection).stream, 11);
+  wait_until([&] { return first->isClosed(); }, "the first channel to close");
+  sleeper.sleep_for(std::chrono::milliseconds{200});
+
+  auto again = offerer.peer->createDataChannel("seat_0", init);
+  const auto reopened = wait_for<pf::PeerChannelOpened>(connection);
+  EXPECT_EQ(reopened.label, "seat_0");
+  EXPECT_EQ(reopened.stream, 11);
+  wait_until([&] { return again->isOpen(); }, "the reopened channel");
+  again->send(std::string{"hello"});
+  const auto received = wait_for<pf::PeerChannelMessage>(connection);
+  EXPECT_EQ(received.stream, 11);
+  EXPECT_EQ(received.data, bytes("hello"));
+  connection.close();
+}
+
 TEST(PeerConnection, OffersAndCarriesAudioAndMessages) {
   auto provider = pf::make_peer_connection_provider(threading, steady);
   ASSERT_TRUE(provider);
@@ -329,12 +366,11 @@ TEST(PeerConnection, AcceptsSha1SignaturesOnlyOnTheConnectionThatAsks) {
   ASSERT_TRUE(provider);
   static std::atomic<int> accepting{0};
   accepting = 0;
-  rtc::InitLogger(rtc::LogLevel::Debug,
-                  [](rtc::LogLevel, const std::string& message) {
-                    if (message.find("Accepting SHA-1 DTLS signatures") !=
-                        std::string::npos)
-                      ++accepting;
-                  });
+  rtc::InitLogger(rtc::LogLevel::Debug, [](rtc::LogLevel,
+                                           const std::string& message) {
+    if (message.find("Accepting SHA-1 DTLS signatures") != std::string::npos)
+      ++accepting;
+  });
   const QuietLogger quiet;
   auto offering = provider->open(pf::PeerConnectionProfile{
       .media_name = "a", .accept_sha1_signatures = true});

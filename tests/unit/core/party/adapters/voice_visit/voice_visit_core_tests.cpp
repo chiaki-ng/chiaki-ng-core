@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <string>
 #include <string_view>
@@ -79,6 +80,147 @@ TEST(PartyVoiceVisit, ARefusedJoinFailsAndLeavesNothingBehind) {
             libchiaking::party::VoiceChatProblem::join_refused);
   EXPECT_EQ(rig.http.count("/party-1/members/1234567890123456789"), 0);
   EXPECT_EQ(rig.peers.connection, nullptr);
+}
+
+TEST(PartyVoiceVisit, StartsANewPartyAndTalksAsItsFirstMember) {
+  Rig rig;
+  rig.accept_new_party();
+  auto visit = rig.new_party();
+  ASSERT_TRUE(visit->start());
+  ASSERT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::live));
+  EXPECT_EQ(rig.recorder.last().party_id, "party-1");
+  const auto created = rig.http.request_to("POST", sessions);
+  ASSERT_TRUE(created);
+  EXPECT_EQ(created->header(
+                "X-PSN-SESSION-MANAGER-SET-PROFANITY-FILTER-LANGUAGE-CODE"),
+            "en-US");
+  const auto joined_data =
+      member_data(R"(["","","1","0","6.2.0","0","0","0","",""])");
+  EXPECT_NE(created->body.find(R"("customData4":")" + joined_data + R"(")"),
+            std::string::npos);
+  EXPECT_NE(created->body.find(R"("joinableUserType":"INVITE_ONLY")"),
+            std::string::npos);
+  EXPECT_EQ(rig.http.requests_to(std::string{sessions} + "/party-1/members"),
+            0);
+  EXPECT_GE(rig.http.count("?view=v3"), 1);
+  EXPECT_EQ(rig.http.count("/peers/p-me/answer"), 1);
+  const auto patched = rig.http.bodies_of("PATCH", "/party-1/members/me");
+  const auto patches = [&](std::string_view field) {
+    return std::ranges::any_of(patched, [field](const std::string& body) {
+      return body.starts_with(R"({")" + std::string{field} + R"(":")");
+    });
+  };
+  EXPECT_TRUE(patches("customData3"));
+  EXPECT_TRUE(patches("customData4"));
+  visit->leave();
+  EXPECT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::left));
+  EXPECT_EQ(rig.http.count("/party-1/members/1234567890123456789"), 1);
+}
+
+TEST(PartyVoiceVisit, ARefusedNewPartyFailsWithoutJoiningOrLeaving) {
+  Rig rig;
+  rig.fake.on("POST", std::string{sessions},
+              {Reply{403, R"({"error":{"code":2281}})"}});
+  auto visit = rig.new_party();
+  ASSERT_TRUE(visit->start());
+  ASSERT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::failed));
+  const auto status = rig.recorder.last();
+  EXPECT_EQ(status.problem,
+            libchiaking::party::VoiceChatProblem::start_refused);
+  EXPECT_TRUE(status.party_id.empty());
+  EXPECT_EQ(rig.http.count("/party-1"), 0);
+  EXPECT_TRUE(rig.http.bodies_of("DELETE", "").empty());
+  EXPECT_EQ(rig.peers.connection, nullptr);
+}
+
+TEST(PartyVoiceVisit, LeavesANewPartyItCannotReadAndFails) {
+  Rig rig;
+  rig.accept_new_party();
+  rig.answer("GET", std::string{sessions} + "?view=v3", {Reply{500, "{}"}});
+  auto visit = rig.new_party();
+  ASSERT_TRUE(visit->start());
+  ASSERT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::failed));
+  EXPECT_EQ(rig.recorder.last().problem,
+            libchiaking::party::VoiceChatProblem::party_unreadable);
+  EXPECT_EQ(rig.http.bodies_of("DELETE", "").size(), 1U);
+  EXPECT_EQ(rig.http.requests_to(std::string{sessions} +
+                                 "/party-1/members/1234567890123456789"),
+            1);
+  EXPECT_EQ(rig.peers.connection, nullptr);
+}
+
+TEST(PartyVoiceVisit, HearsPartyPushesOnlyOnceTheNewPartyHasItsId) {
+  Rig rig;
+  rig.enable_push();
+  rig.accept_new_party([&] {
+    rig.inbox.push(
+        party_event("psn:sessionManager:sys:v2:partySession:deleted"));
+    pf::Sleeper sleeper{rig.signed_in.threading, rig.signed_in.steady};
+    static_cast<void>(sleeper.sleep_for(std::chrono::milliseconds{200}));
+  });
+  auto visit = rig.new_party();
+  ASSERT_TRUE(visit->start());
+  ASSERT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::live));
+  const auto reads = rig.http.count("?view=v3");
+  rig.inbox.push(party_event("psn:sessionManager:sys:v2:ps:members:created"));
+  EXPECT_TRUE(eventually(rig.signed_in.threading, rig.signed_in.steady,
+                         [&] { return rig.http.count("?view=v3") > reads; }));
+  EXPECT_EQ(rig.recorder.last().stage, VoiceChatStage::live);
+  rig.inbox.push(party_event("psn:sessionManager:sys:v2:partySession:deleted"));
+  ASSERT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::failed));
+  EXPECT_EQ(rig.recorder.last().problem,
+            libchiaking::party::VoiceChatProblem::party_ended);
+}
+
+TEST(PartyVoiceVisit, ALeaveBeforeTheStartSendsNothing) {
+  Rig rig;
+  rig.accept_new_party();
+  VoiceChat::Core* started = nullptr;
+  rig.enable_push_with([&] { started->leave(); });
+  auto visit = rig.new_party();
+  started = visit.get();
+  ASSERT_TRUE(visit->start());
+  ASSERT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::left));
+  EXPECT_EQ(rig.http.requests_to(std::string{sessions}), 0);
+  EXPECT_TRUE(rig.http.bodies_of("DELETE", "").empty());
+  EXPECT_EQ(rig.peers.connection, nullptr);
+}
+
+TEST(PartyVoiceVisit, ALeaveDuringTheStartLeavesTheNewParty) {
+  Rig rig;
+  VoiceChat::Core* started = nullptr;
+  rig.accept_new_party([&] { started->leave(); });
+  auto visit = rig.new_party();
+  started = visit.get();
+  ASSERT_TRUE(visit->start());
+  ASSERT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::left));
+  EXPECT_EQ(rig.http.requests_to(std::string{sessions}), 1);
+  EXPECT_EQ(rig.http.count("?view=v3"), 0);
+  EXPECT_EQ(rig.http.requests_to(std::string{sessions} +
+                                 "/party-1/members/1234567890123456789"),
+            1);
+  EXPECT_EQ(rig.peers.connection, nullptr);
+}
+
+TEST(PartyVoiceVisit, AStopDuringTheStartStillLeavesTheNewParty) {
+  Rig rig;
+  std::atomic<bool> creating{false};
+  rig.accept_new_party([&] {
+    creating = true;
+    pf::Sleeper sleeper{rig.signed_in.threading, rig.signed_in.steady};
+    static_cast<void>(sleeper.sleep_for(VoiceChat::Core::leave_wait +
+                                        std::chrono::milliseconds{500}));
+  });
+  auto visit = rig.new_party();
+  ASSERT_TRUE(visit->start());
+  ASSERT_TRUE(eventually(rig.signed_in.threading, rig.signed_in.steady,
+                         [&] { return creating.load(); }));
+  visit.reset();
+  EXPECT_EQ(rig.http.requests_to(std::string{sessions}), 1);
+  EXPECT_EQ(rig.http.requests_to(std::string{sessions} +
+                                 "/party-1/members/1234567890123456789"),
+            1);
+  EXPECT_EQ(rig.http.count("?view=v3"), 0);
 }
 
 auto exchanges(FakeConnection& bridge) -> std::vector<std::string> {

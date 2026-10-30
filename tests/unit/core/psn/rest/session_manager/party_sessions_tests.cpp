@@ -59,6 +59,41 @@ TEST_F(PartySessionsRest, JoinsWithVoiceAndMemberData) {
   EXPECT_FALSE(sessions.join("bad/id", "ctx", "x", "en-GB"));
 }
 
+TEST_F(PartySessionsRest, StartsAnInviteOnlyPartyWithVoice) {
+  rig.fake.on(
+      "POST", std::string{base},
+      {Reply{
+           201,
+           R"({"v2PartySessions":[{"sessionId":"new-party","createdTimestamp":"1",)"
+           R"("members":[{"accountId":"1234567890123456789","onlineId":"player",)"
+           R"("platform":"MOBILE_APP","deviceUniqueId":"d","joinOrder":1}],)"
+           R"("bottiEnabled":false}]})"},
+       Reply{201, R"({"v2PartySessions":[{"sessionId":"bad/id"}]})"},
+       Reply{403, R"({"error":{"code":2281}})"}});
+  const auto created = sessions.create("ctx-uuid", "WyIiXQ==", "en-US");
+  ASSERT_TRUE(created);
+  EXPECT_EQ(created->party_id, "new-party");
+  ASSERT_EQ(rig.fake.seen.size(), 1U);
+  const auto& sent = rig.fake.seen.at(0);
+  EXPECT_EQ(sent.method, "POST");
+  EXPECT_EQ(
+      sent.body,
+      R"({"v2PartySessions":[{"joinableUserType":"INVITE_ONLY","maxMembers":16,)"
+      R"("members":[{"accountId":"me","customData4":"WyIiXQ==","platform":"me",)"
+      R"("pushContexts":[{"contextId":"ctx-uuid"}],"voiceChatActivated":true}],)"
+      R"("sessionName":"","sessionType":"ROOM","visibilityType":"INVITE_ONLY"}]})");
+  EXPECT_EQ(sent.header("Content-Type"), "application/json; charset=utf-8");
+  EXPECT_EQ(
+      sent.header("X-PSN-SESSION-MANAGER-SET-PROFANITY-FILTER-LANGUAGE-CODE"),
+      "en-US");
+  EXPECT_EQ(sent.header("Authorization"),
+            "Bearer " + std::string{RestRig::token});
+  EXPECT_FALSE(sessions.create("ctx-uuid", "WyIiXQ==", "en-US"));
+  EXPECT_FALSE(sessions.create("ctx-uuid", "WyIiXQ==", "en-US"));
+  EXPECT_FALSE(sessions.create("", "WyIiXQ==", "en-US"));
+  EXPECT_EQ(rig.fake.seen.size(), 3U);
+}
+
 TEST_F(PartySessionsRest, ReadsMembersAndBridge) {
   rig.fake.on("GET", std::string{base} + "?view=v3",
               {Reply{200, R"({"v2PartySessions":[

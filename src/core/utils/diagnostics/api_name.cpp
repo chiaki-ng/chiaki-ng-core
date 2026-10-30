@@ -58,6 +58,7 @@ auto ApiName::known() noexcept -> std::span<const Entry> {
       ApiName::Entry{"psn.gaming_lounge.groups", "PSN List conversations"},
       ApiName::Entry{"psn.gaming_lounge.messages", "PSN Read messages"},
       ApiName::Entry{"psn.gaming_lounge.send", "PSN Send message"},
+      ApiName::Entry{"psn.session_manager.party_create", "PSN Start party"},
       ApiName::Entry{"psn.session_manager.party_join", "PSN Join party voice"},
       ApiName::Entry{"psn.session_manager.party_read", "PSN Read party"},
       ApiName::Entry{"psn.session_manager.party_member_update",

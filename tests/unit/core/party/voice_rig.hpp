@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -59,6 +60,19 @@ class LockedHttp final : public pf::HttpProvider {
   auto count(std::string_view fragment) -> int {
     pf::Lock lock{mutex_};
     return inner_.count(fragment);
+  }
+
+  auto requests_to(std::string_view url) -> int {
+    pf::Lock lock{mutex_};
+    return inner_.requests_to(url);
+  }
+
+  auto request_to(std::string_view method, std::string_view url)
+      -> std::optional<test_support::psn::Seen> {
+    pf::Lock lock{mutex_};
+    for (const auto& seen : inner_.seen)
+      if (seen.method == method && seen.url == url) return seen;
+    return std::nullopt;
   }
 
   auto bodies_of(std::string_view method, std::string_view fragment)
@@ -467,6 +481,11 @@ inline auto party_push(std::uint64_t from, std::uint32_t sequence,
          R"("}}}})";
 }
 
+inline auto party_event(std::string_view data_type) -> std::string {
+  return R"({"dataType":")" + std::string{data_type} +
+         R"(","body":{"data":{"sessionId":"party-1"}}})";
+}
+
 template <class Ready>
 inline auto eventually(pf::ThreadingProvider& threading,
                 const pf::ClockProvider& clock, Ready ready) -> bool {
@@ -559,6 +578,42 @@ struct Rig {
 
   auto visit() -> std::unique_ptr<VoiceChat::Core> {
     return std::make_unique<VoiceChat::Core>(ports(), "party-1", recorder);
+  }
+
+  void accept_new_party(std::function<void()> during = {}) {
+    Reply created{
+        201,
+        R"({"v2PartySessions":[{"sessionId":"party-1","createdTimestamp":"1",)"
+        R"("members":[{"accountId":"1234567890123456789","onlineId":"player",)"
+        R"("platform":"MOBILE_APP","deviceUniqueId":"d-me","joinOrder":1}],)"
+        R"("bottiEnabled":false}]})"};
+    created.during = std::move(during);
+    fake.on("POST", std::string{sessions}, {std::move(created)});
+  }
+
+  void answer(std::string_view method, const std::string& url,
+              std::vector<Reply> replies) {
+    for (auto& rule : fake.rules)
+      if (rule.method == method && rule.url == url) {
+        rule.replies = {replies.begin(), replies.end()};
+        return;
+      }
+    fake.on(std::string{method}, url, std::move(replies));
+  }
+
+  void enable_push_with(std::function<void()> during) {
+    Reply server{200, R"({"fqdn":"push.example.net"})"};
+    server.during = std::move(during);
+    fake.on("GET",
+            "https://mobile-pushcl.np.communication.playstation.net/np/"
+            "serveraddr?version=2.1&fields=keepAliveStatus&"
+            "keepAliveStatusType=3",
+            {std::move(server)});
+    push.enabled = true;
+  }
+
+  auto new_party() -> std::unique_ptr<VoiceChat::Core> {
+    return std::make_unique<VoiceChat::Core>(ports(), recorder);
   }
 };
 

@@ -1,8 +1,8 @@
 /// @file
 /// @brief Declares the state machine of one visit to a party's voice chat
-/// through PSN's bridge: join the party, find or create its bridge, take a
-/// seat on it, answer its offer, open the control channel, configure, talk,
-/// leave.
+/// through PSN's bridge: join the party, or start a new one, find or create
+/// its bridge, take a seat on it, answer its offer, open the control channel,
+/// configure, talk, leave.
 ///
 /// The machine only decides; it performs nothing. Each transition queues
 /// effects in a LifecycleContext, and the voice session's runner carries them
@@ -28,6 +28,8 @@ namespace sml = boost::sml;
 enum class Step : std::uint8_t {
   /// @brief Not started yet.
   idle,
+  /// @brief Starting a new party with the user as its first member.
+  creating_party,
   /// @brief Joining the party as a member.
   joining,
   /// @brief Reading the party's members and bridge.
@@ -54,6 +56,8 @@ enum class Step : std::uint8_t {
 
 /// @brief Why a visit failed.
 enum class Error : std::uint8_t {
+  /// @brief PSN refused to start a new party.
+  create_refused,
   /// @brief PSN refused to let the user join the party, or the party is
   /// gone.
   join_refused,
@@ -77,6 +81,8 @@ enum class Error : std::uint8_t {
 
 /// @brief Machine state behind Step::idle.
 struct IdleState {};
+/// @brief Machine state behind Step::creating_party.
+struct CreatingPartyState {};
 /// @brief Machine state behind Step::joining.
 struct JoiningState {};
 /// @brief Machine state behind Step::reading.
@@ -107,6 +113,16 @@ struct FailedState {};
 /// @brief Event: begin a visit.
 struct Start {
   /// @brief The visit being started; must not be zero.
+  std::uint64_t attempt_id{};
+};
+/// @brief Event: begin a visit by starting a new party.
+struct Create {
+  /// @brief The visit being started; must not be zero.
+  std::uint64_t attempt_id{};
+};
+/// @brief Event: PSN started the new party with the user in it.
+struct PartyCreated {
+  /// @brief The visit the event belongs to.
   std::uint64_t attempt_id{};
 };
 /// @brief Event: PSN added the user to the party.
@@ -184,6 +200,12 @@ struct Closed {
   bool success{true};
 };
 
+/// @brief Effect: start a new party with the user as its first member,
+/// voice chat on.
+struct CreateParty {
+  /// @brief The visit the effect belongs to.
+  std::uint64_t attempt_id{};
+};
 /// @brief Effect: join the party as a member with voice chat on.
 struct JoinParty {
   /// @brief The visit the effect belongs to.
@@ -252,9 +274,9 @@ struct PublishFailed {
 
 /// @brief Any effect the machine can queue.
 using LifecycleEffect =
-    std::variant<JoinParty, ReadParty, CreateBridge, PublishBridge, TakeSeat,
-                 AnswerOffer, Configure, SyncMembers, StartAudio, Cleanup,
-                 PublishLeft, PublishFailed>;
+    std::variant<CreateParty, JoinParty, ReadParty, CreateBridge, PublishBridge,
+                 TakeSeat, AnswerOffer, Configure, SyncMembers, StartAudio,
+                 Cleanup, PublishLeft, PublishFailed>;
 
 /// @brief How the visit is to end once leaving finishes.
 enum class DesiredOutcome : std::uint8_t {
@@ -298,7 +320,8 @@ struct LifecycleContext {
 
 /// @brief The transition table of a visit.
 ///
-/// From idle, Start joins; Joined reads the party. PartyRead seats the user
+/// From idle, Start joins and Create starts a new party; Joined and
+/// PartyCreated read the party. PartyRead seats the user
 /// on an existing bridge or creates one; a created bridge is published, and
 /// BridgeTaken reads the party again to use the bridge that won. SeatOffered
 /// answers, Answered waits for the control channel, ControlOpened configures
@@ -319,6 +342,13 @@ struct LifecycleFsm {
       context.desired = DesiredOutcome::left;
       context.error.reset();
       context.effects.emplace_back(JoinParty{event.attempt_id});
+    };
+    const auto create_party = [](const Create& event,
+                                 LifecycleContext& context) {
+      context.active_attempt_id = event.attempt_id;
+      context.desired = DesiredOutcome::left;
+      context.error.reset();
+      context.effects.emplace_back(CreateParty{event.attempt_id});
     };
     const auto read = [](const auto& event, LifecycleContext& context) {
       context.effects.emplace_back(ReadParty{event.attempt_id});
@@ -395,6 +425,10 @@ struct LifecycleFsm {
 
     return make_transition_table(
         *state<IdleState> + event<Start> / join = state<JoiningState>,
+        state<IdleState> + event<Create> / create_party =
+            state<CreatingPartyState>,
+        state<CreatingPartyState> + event<PartyCreated> / read =
+            state<ReadingState>,
         state<JoiningState> + event<Joined> / read = state<ReadingState>,
         state<ReadingState> + event<PartyRead>[bridged] / seat =
             state<SeatingState>,
@@ -415,6 +449,7 @@ struct LifecycleFsm {
             state<LiveState>,
         state<ConfiguringState> + event<MembersChanged> / absorb,
         state<LiveState> + event<MembersChanged> / sync,
+        state<CreatingPartyState> + event<MembersChanged> / absorb,
         state<JoiningState> + event<MembersChanged> / absorb,
         state<ReadingState> + event<MembersChanged> / absorb,
         state<CreatingBridgeState> + event<MembersChanged> / absorb,
@@ -423,6 +458,7 @@ struct LifecycleFsm {
         state<AnsweringState> + event<MembersChanged> / absorb,
         state<ConnectingState> + event<MembersChanged> / absorb,
 
+        state<CreatingPartyState> + event<Leave> / leave = state<LeavingState>,
         state<JoiningState> + event<Leave> / leave = state<LeavingState>,
         state<ReadingState> + event<Leave> / leave = state<LeavingState>,
         state<CreatingBridgeState> + event<Leave> / leave = state<LeavingState>,
@@ -434,6 +470,7 @@ struct LifecycleFsm {
         state<ConfiguringState> + event<Leave> / leave = state<LeavingState>,
         state<LiveState> + event<Leave> / leave = state<LeavingState>,
 
+        state<CreatingPartyState> + event<Failed> / fail = state<LeavingState>,
         state<JoiningState> + event<Failed> / fail = state<LeavingState>,
         state<ReadingState> + event<Failed> / fail = state<LeavingState>,
         state<CreatingBridgeState> + event<Failed> / fail = state<LeavingState>,
@@ -481,9 +518,23 @@ class Lifecycle {
     return process_current(event);
   }
 
+  /// @brief Starts a visit that begins by starting a new party.
+  ///
+  /// @param event The create event.
+  /// @return True when the visit started and CreateParty was queued; false
+  ///     when the id is zero, a visit is active, or the machine is not idle.
+  [[nodiscard]] bool process(const Create& event) {
+    if (event.attempt_id == 0 || context_.active_attempt_id) {
+      ++context_.unexpected_events;
+      return false;
+    }
+    return process_current(event);
+  }
+
   /// @brief Feeds an event of the visit in progress to the machine.
   ///
-  /// @tparam Event One of the event types above other than Start.
+  /// @tparam Event One of the event types above other than Start and
+  ///     Create.
   /// @param event The event.
   /// @return True when a transition took it; false when it names another
   ///     visit (counted as stale) or the current state does not accept it
@@ -502,6 +553,8 @@ class Lifecycle {
   /// @return The step of the current machine state.
   Step state() const noexcept {
     if (machine_.is(sml::state<IdleState>)) return Step::idle;
+    if (machine_.is(sml::state<CreatingPartyState>))
+      return Step::creating_party;
     if (machine_.is(sml::state<JoiningState>)) return Step::joining;
     if (machine_.is(sml::state<ReadingState>)) return Step::reading;
     if (machine_.is(sml::state<CreatingBridgeState>) ||

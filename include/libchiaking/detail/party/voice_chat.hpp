@@ -27,7 +27,8 @@ namespace libchiaking::party {
 
 /// @brief How far a visit to a party's voice chat has got.
 enum class VoiceChatStage : std::uint8_t {
-  /// @brief Joining the party and finding its voice bridge.
+  /// @brief Joining the party, or starting a new one, and finding its voice
+  /// bridge.
   joining,
   /// @brief Connecting to the voice bridge.
   connecting,
@@ -45,6 +46,8 @@ enum class VoiceChatStage : std::uint8_t {
 enum class VoiceChatProblem : std::uint8_t {
   /// @brief PSN refused to let the user join, or the party is gone.
   join_refused,
+  /// @brief PSN refused to start a new party.
+  start_refused,
   /// @brief The party could not be read.
   party_unreadable,
   /// @brief PSN's voice bridge refused the user a seat.
@@ -86,6 +89,11 @@ struct VoiceMember {
 struct VoiceChatStatus {
   /// @brief How far the visit has got.
   VoiceChatStage stage{VoiceChatStage::joining};
+  /// @brief The party's session id: the one PartyVoice::join was given, or
+  /// the one PSN gave a party PartyVoice::start_party started, which is
+  /// empty until PSN has created it. Friends are invited to it, and joining
+  /// it again with PartyVoice::join rejoins the same party.
+  std::string party_id;
   /// @brief Why it ended, when stage is VoiceChatStage::failed.
   std::optional<VoiceChatProblem> problem;
   /// @brief The party's members, the user first.
@@ -122,10 +130,11 @@ class VoiceChatListener {
 
 /// @brief One visit to a party's voice chat, through PSN's voice bridge.
 ///
-/// The visit runs on its own thread from the moment PartyVoice::join returns
-/// it and reports through its VoiceChatListener. Calls only queue work and
-/// never block on the network, except the destructor, which leaves the party
-/// and waits up to a few seconds for that. Safe to call from any thread.
+/// The visit runs on its own thread from the moment PartyVoice::join or
+/// PartyVoice::start_party returns it and reports through its
+/// VoiceChatListener. Calls only queue work and never block on the network,
+/// except the destructor, which leaves the party and waits up to a few seconds
+/// for that. Safe to call from any thread.
 class VoiceChat {
  public:
   /// @brief Sample rate of microphone and playback audio, in hertz.
@@ -184,7 +193,8 @@ enum class VoiceJoinRefusal : std::uint8_t {
   unavailable,
   /// @brief The user is not signed in to PSN.
   signed_out,
-  /// @brief The party id is empty or malformed.
+  /// @brief The party id is empty or malformed. Only PartyVoice::join gives
+  /// this.
   invalid_party,
   /// @brief The visit's thread could not be started.
   internal,
@@ -219,6 +229,24 @@ class PartyVoice {
   /// @retval VoiceJoinRefusal The reason it could not start.
   [[nodiscard]] auto join(users::PsUser& user, std::string_view party_id,
                           VoiceChatListener& listener)
+      -> Expected<std::unique_ptr<VoiceChat>, VoiceJoinRefusal>;
+  /// @brief Starts a new invite-only party with the user as its first member
+  /// and a visit to its voice chat.
+  ///
+  /// Returns at once; the listener reports progress. PSN creates the party
+  /// as the visit begins, and VoiceChatStatus::party_id then names it, so
+  /// friends can be invited to it. A refusal ends the visit with
+  /// VoiceChatProblem::start_refused. Leaving the visit leaves the party,
+  /// which lives on while other members are in it; ownership passes to them
+  /// without the party being started again.
+  ///
+  /// @param user The signed-in user; must outlive the visit.
+  /// @param listener Receives status and audio; must outlive the visit.
+  /// @return The running visit.
+  /// @retval VoiceJoinRefusal The reason it could not start; never
+  ///     VoiceJoinRefusal::invalid_party.
+  [[nodiscard]] auto start_party(users::PsUser& user,
+                                 VoiceChatListener& listener)
       -> Expected<std::unique_ptr<VoiceChat>, VoiceJoinRefusal>;
 
  private:

@@ -51,6 +51,13 @@ struct PartySessionBridge {
   std::string bridge_token;
 };
 
+/// @brief A party the user just started, with the user as its only member.
+/// Plain data.
+struct CreatedPartySession {
+  /// @brief The new party's session id.
+  std::string party_id;
+};
+
 /// @brief A party as one read reports it. Plain data.
 struct PartySessionSnapshot {
   /// @brief The party's members, the user among them.
@@ -75,6 +82,9 @@ class PartySessions {
   /// @brief The failure of read().
   using ReadError = Error<bad_request::InvalidMessage, bad_reply::InvalidJson,
                           bad_reply::InvalidSchema>;
+  /// @brief The failure of create().
+  using CreateError = Error<bad_request::InvalidMessage, bad_reply::InvalidJson,
+                            bad_reply::InvalidSchema>;
   /// @brief The most recipients one custom message names.
   static constexpr std::size_t most_recipients = 16;
 
@@ -105,6 +115,34 @@ class PartySessions {
                           std::string_view custom_data4,
                           std::string_view language)
       -> Expected<std::string, SendError>;
+
+  /// @brief Starts a new invite-only party with the user as its first member,
+  /// voice chat on.
+  ///
+  /// POST `<session manager>/v2/partySessions` with
+  /// `{"v2PartySessions":[{"joinableUserType":"INVITE_ONLY","maxMembers":16,
+  /// "members":[{"accountId":"me","customData4","platform":"me",
+  /// "pushContexts":[{"contextId"}],"voiceChatActivated":true}],
+  /// "sessionName":"","sessionType":"ROOM","visibilityType":"INVITE_ONLY"}]}`
+  /// and `X-PSN-SESSION-MANAGER-SET-PROFANITY-FILTER-LANGUAGE-CODE` naming the
+  /// language. A reply that arrives after the client's stop token fired is
+  /// still returned, so a party created during a stop can be left.
+  ///
+  /// @param push_context The push context id the party's events are sent
+  ///     to, a UUID the caller generated.
+  /// @param custom_data4 The member properties, already encoded.
+  /// @param language The locale to send, which also picks the party's
+  ///     profanity filter.
+  /// @return The new party.
+  /// @retval bad_request::InvalidMessage No push context, or the body could
+  ///     not be written.
+  /// @retval bad_reply::InvalidSchema The reply names no usable party
+  ///     id; its status and length are logged.
+  /// @retval Error A transport failure or an error status.
+  [[nodiscard]] auto create(std::string_view push_context,
+                            std::string_view custom_data4,
+                            std::string_view language)
+      -> Expected<CreatedPartySession, CreateError>;
 
   /// @brief Reads a party's members and bridge.
   ///
@@ -241,6 +279,17 @@ class PartySessions {
   /// @brief What a binary payload starts with, up to its base64 body.
   static constexpr std::string_view payload_prefix =
       "ver=1.0, type=binary, body=";
+  /// @brief The most members a started party takes.
+  static constexpr int most_members = 16;
+  /// @brief Who may join a started party, and who sees it.
+  static constexpr std::string_view invite_only = "INVITE_ONLY";
+
+  /// @brief The party creation.
+  static constexpr net::http::Endpoint create_endpoint{
+      .label = "psn.session_manager.party_create",
+      .method = net::http::Method::post,
+      .keep_reply_after_stop = true,
+  };
 
   /// @brief The join.
   static constexpr net::http::Endpoint join_endpoint{
@@ -273,6 +322,10 @@ class PartySessions {
       .method = net::http::Method::delete_,
   };
 
+  /// @brief The party creation body.
+  struct CreateBody;
+  /// @brief The party creation reply.
+  struct CreateReply;
   /// @brief The join body.
   struct JoinBody;
   /// @brief The member update body.

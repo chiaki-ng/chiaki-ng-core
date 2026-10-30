@@ -126,12 +126,25 @@ class VoiceChat::Core {
   /// @brief The visit's only attempt id.
   static constexpr std::uint64_t attempt = 1;
 
-  /// @brief Prepares a visit without starting it.
+  /// @brief How a visit becomes a member of its party.
+  enum class Entry : std::uint8_t {
+    /// @brief Joins an existing party by its id.
+    join,
+    /// @brief Starts a new party with the user as its first member.
+    start,
+  };
+
+  /// @brief Prepares a visit to an existing party without starting it.
   ///
   /// @param ports The host's providers.
   /// @param party_id The party.
   /// @param listener Receives status and audio.
   Core(Ports ports, std::string party_id, VoiceChatListener& listener);
+  /// @brief Prepares a visit that starts a new party, without starting it.
+  ///
+  /// @param ports The host's providers.
+  /// @param listener Receives status and audio.
+  Core(Ports ports, VoiceChatListener& listener);
   /// @brief Leaves the party and stops both threads.
   ~Core();
   /// @brief Not copyable.
@@ -252,6 +265,20 @@ class VoiceChat::Core {
   /// @param error What failed.
   void fail(voice_lifecycle::Error error);
 
+  /// @brief Waits for the push connection, or for leaving to be asked,
+  /// then makes the push context a membership names.
+  ///
+  /// @return The push context, or nothing when no random bytes came.
+  auto push_context() -> std::optional<std::string>;
+  /// @brief Whether the visit was asked to end: a queued leave, a finished
+  /// visit or a stop. The caller holds #mutex_.
+  ///
+  /// @return True when nothing more should be acquired.
+  auto asked_to_end() const -> bool;
+  /// @brief Starts a new party with the user as its first member and feeds
+  /// PartyCreated; feeds Leave instead when the visit was asked to end
+  /// before or while the party was started, leaving a party that was.
+  void create_party();
   /// @brief Joins the party.
   void join_party();
   /// @brief Reads the party and feeds PartyRead.
@@ -387,7 +414,10 @@ class VoiceChat::Core {
 
   /// @brief The host's providers.
   Ports ports_;
-  /// @brief The party.
+  /// @brief How the visit becomes a member of its party.
+  Entry entry_;
+  /// @brief The party; empty until a started party is created. Written only
+  /// by the visit thread, under #mutex_ once the push thread runs.
   std::string party_id_;
   /// @brief Receives status and audio.
   VoiceChatListener& listener_;

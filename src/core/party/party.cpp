@@ -4,6 +4,7 @@
 
 #if LIBCHIAKING_HAS_PARTY_VOICE
 #include "src/core/party/usecases/join_voice.hpp"
+#include "src/core/party/usecases/start_party.hpp"
 #endif
 
 #include <utility>
@@ -66,6 +67,32 @@ auto PartyVoice::join(users::PsUser& user, std::string_view party_id,
 #else
   static_cast<void>(user);
   static_cast<void>(party_id);
+  static_cast<void>(listener);
+  return unexpected(VoiceJoinRefusal::unavailable);
+#endif
+}
+
+auto PartyVoice::start_party(users::PsUser& user, VoiceChatListener& listener)
+    -> Expected<std::unique_ptr<VoiceChat>, VoiceJoinRefusal> {
+#if LIBCHIAKING_HAS_PARTY_VOICE
+  if (!available()) return unexpected(VoiceJoinRefusal::unavailable);
+  auto core = usecases::StartParty::open(
+      VoiceChat::Core::Ports{
+          .user = user,
+          .http = platform_.http(),
+          .websocket = platform_.websocket(),
+          .peers = platform_.peer_connection(),
+          .threading = platform_.threading(),
+          .clock = platform_.clock(),
+          .random = platform_.random(),
+          .log = platform_.supplies(platform::PlatformCapability::diagnostics)
+                     ? &platform_.diagnostics()
+                     : nullptr},
+      listener);
+  if (!core) return unexpected(core.error());
+  return std::unique_ptr<VoiceChat>{new VoiceChat{std::move(core).value()}};
+#else
+  static_cast<void>(user);
   static_cast<void>(listener);
   return unexpected(VoiceJoinRefusal::unavailable);
 #endif

@@ -110,6 +110,43 @@ TEST_F(VoiceLifecycle, AFailedReleaseEndsFailed) {
   EXPECT_EQ(machine.state(), Step::failed);
 }
 
+TEST_F(VoiceLifecycle, StartsANewPartyThenReadsItWithoutJoining) {
+  ASSERT_TRUE(machine.process(Create{visit}));
+  EXPECT_EQ(take<CreateParty>(context).attempt_id, visit);
+  EXPECT_EQ(machine.state(), Step::creating_party);
+  EXPECT_TRUE(context.effects.empty());
+  EXPECT_FALSE(machine.process(Joined{visit}));
+  EXPECT_FALSE(machine.process(Create{visit + 1}));
+  EXPECT_FALSE(machine.process(Start{visit + 1}));
+  EXPECT_FALSE(machine.process(PartyCreated{old_visit}));
+  EXPECT_EQ(context.stale_events, 1U);
+  EXPECT_TRUE(machine.process(MembersChanged{visit}));
+  EXPECT_TRUE(context.effects.empty());
+  ASSERT_TRUE(machine.process(PartyCreated{visit}));
+  static_cast<void>(take<ReadParty>(context));
+  EXPECT_EQ(machine.state(), Step::reading);
+  ASSERT_TRUE(machine.process(PartyRead{visit, false}));
+  static_cast<void>(take<CreateBridge>(context));
+  EXPECT_EQ(machine.state(), Step::creating_bridge);
+  EXPECT_TRUE(machine.process(Leave{visit}));
+  static_cast<void>(take<Cleanup>(context));
+  EXPECT_TRUE(machine.process(Closed{visit, true}));
+  EXPECT_EQ(take<PublishLeft>(context).attempt_id, visit);
+  EXPECT_EQ(machine.state(), Step::left);
+}
+
+TEST_F(VoiceLifecycle, ARefusedNewPartyCleansUpAndFails) {
+  EXPECT_FALSE(machine.process(Create{0}));
+  ASSERT_TRUE(machine.process(Create{visit}));
+  static_cast<void>(take<CreateParty>(context));
+  EXPECT_TRUE(machine.process(Failed{visit, Error::create_refused}));
+  static_cast<void>(take<Cleanup>(context));
+  EXPECT_EQ(machine.state(), Step::leaving);
+  EXPECT_TRUE(machine.process(Closed{visit, true}));
+  EXPECT_EQ(take<PublishFailed>(context).error, Error::create_refused);
+  EXPECT_EQ(machine.state(), Step::failed);
+}
+
 TEST_F(VoiceLifecycle, RefusesStaleAndUnexpectedEvents) {
   EXPECT_FALSE(machine.process(Start{0}));
   EXPECT_EQ(context.unexpected_events, 1U);

@@ -38,6 +38,18 @@ auto PartyCalls::party_join(net::http::Client& http, std::string_view party_id,
       });
 }
 
+auto PartyCalls::party_create(net::http::Client& http,
+                              std::string_view push_context,
+                              std::string_view custom_data4,
+                              std::string_view language)
+    -> Expected<psn::rest::CreatedPartySession, Unanswered> {
+  return request().asked_of_console_directory<psn::rest::CreatedPartySession>(
+      http, [&](psn::auth::BearerToken token) {
+        return psn::rest::PartySessions{http, std::move(token)}.create(
+            push_context, custom_data4, language);
+      });
+}
+
 auto PartyCalls::party_read(net::http::Client& http, std::string_view party_id,
                             std::string_view language)
     -> Expected<psn::rest::PartySessionSnapshot, Unanswered> {

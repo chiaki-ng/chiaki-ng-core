@@ -14,6 +14,41 @@ namespace libchiaking::psn::rest {
 
 namespace ps = json::ps;
 
+struct PartySessions::CreateBody {
+  struct PushContext {
+    using keys = ps::CamelCaseKeys;
+    std::string_view context_id;
+  };
+  struct Member {
+    using keys = ps::CamelCaseKeys;
+    std::string_view account_id{"me"};
+    std::string_view custom_data4;
+    std::string_view platform{"me"};
+    std::array<PushContext, 1> push_contexts;
+    bool voice_chat_activated{true};
+  };
+  struct Session {
+    using keys = ps::CamelCaseKeys;
+    std::string_view joinable_user_type{invite_only};
+    int max_members{most_members};
+    std::array<Member, 1> members;
+    std::string_view session_name;
+    std::string_view session_type{"ROOM"};
+    std::string_view visibility_type{invite_only};
+  };
+  using keys = ps::CamelCaseKeys;
+  std::array<Session, 1> v2_party_sessions;
+};
+
+struct PartySessions::CreateReply {
+  struct Session {
+    using keys = ps::CamelCaseKeys;
+    ps::Tolerant<std::string> session_id;
+  };
+  using keys = ps::CamelCaseKeys;
+  ps::Tolerant<std::vector<ps::Tolerant<Session>>> v2_party_sessions;
+};
+
 struct PartySessions::JoinBody {
   struct PushContext {
     using keys = ps::CamelCaseKeys;
@@ -165,6 +200,46 @@ auto PartySessions::join(std::string_view party_id,
           return std::string{};
         return std::string{text::trim(*reply->members->front()->platform)};
       });
+}
+
+auto PartySessions::create(std::string_view push_context,
+                           std::string_view custom_data4,
+                           std::string_view language)
+    -> Expected<CreatedPartySession, CreateError> {
+  if (push_context.empty())
+    return unexpected(CreateError{bad_request::InvalidMessage{}});
+  CreateBody body{};
+  auto& member = body.v2_party_sessions[0].members[0];
+  member.custom_data4 = custom_data4;
+  member.push_contexts[0].context_id = push_context;
+  auto written = ps::write(body);
+  if (!written) return unexpected(CreateError{bad_request::InvalidMessage{}});
+  net::http::Request request{
+      create_endpoint, net::http::Query{std::string{session_manager_url}}};
+  request.authorize(token_)
+      .header("Accept", "application/json")
+      .header("Accept-Language", language)
+      .header("X-PSN-SESSION-MANAGER-SET-PROFANITY-FILTER-LANGUAGE-CODE",
+              language)
+      .body(content_type, SecretBytes{written->bytes()});
+  auto sent =
+      CreateError::checked(client_.send(std::move(request)), token_.view());
+  if (!sent) return unexpected(std::move(sent.error()));
+  const auto reply = CreateError::reply_of<CreateReply>(*sent);
+  std::string_view party;
+  if (reply && reply->v2_party_sessions && !reply->v2_party_sessions->empty() &&
+      reply->v2_party_sessions->front() &&
+      reply->v2_party_sessions->front()->session_id)
+    party = text::trim(*reply->v2_party_sessions->front()->session_id);
+  if (!path_safe(party)) {
+    client_.log(platform::LogSeverity::warning,
+                "[PARTY] a started party's reply, HTTP " +
+                    std::to_string(sent->status()) + " with " +
+                    std::to_string(sent->body().size()) +
+                    " bytes, names no usable session id");
+    return unexpected(CreateError{bad_reply::InvalidSchema{}});
+  }
+  return CreatedPartySession{.party_id = std::string{party}};
 }
 
 auto PartySessions::read(std::string_view party_id, std::string_view language)

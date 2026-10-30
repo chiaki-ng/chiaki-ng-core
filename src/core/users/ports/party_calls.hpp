@@ -80,6 +80,22 @@ class PartyCalls {
                                 std::string_view custom_data4,
                                 std::string_view language)
       -> Expected<std::string, Unanswered>;
+  /// @brief Starts a new invite-only party with the user as its first
+  /// member, voice chat on.
+  ///
+  /// @param http The client the requests are sent through; its stop token
+  ///     cancels them.
+  /// @param push_context The push context id the party's events go to.
+  /// @param custom_data4 The user's encoded party properties.
+  /// @param language The locale to send; it also picks the party's
+  ///     profanity filter.
+  /// @return The new party.
+  /// @retval Unanswered The failures party_join() lists.
+  [[nodiscard]] auto party_create(net::http::Client& http,
+                                  std::string_view push_context,
+                                  std::string_view custom_data4,
+                                  std::string_view language)
+      -> Expected<psn::rest::CreatedPartySession, Unanswered>;
   /// @brief Reads a party's members and bridge.
   ///
   /// @param http The client the requests are sent through.

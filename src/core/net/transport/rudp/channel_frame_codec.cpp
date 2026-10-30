@@ -98,4 +98,27 @@ auto ChannelFrameCodec::keepalive_ack(std::uint16_t counter,
   return packet(ChannelFrameType::keepalive_ack, payload);
 }
 
+auto ChannelFrameCodec::data(std::uint16_t counter,
+                             std::span<const std::byte> message)
+    -> std::vector<std::byte> {
+  std::vector<std::byte> payload;
+  payload.reserve(2 + message.size());
+  bytes::Appender append{payload};
+  append.u16_be(counter);
+  append.bytes(message);
+  return packet(ChannelFrameType::data, payload);
+}
+
+auto ChannelFrameCodec::data_ack(std::uint16_t counter,
+                                 std::uint16_t acknowledged,
+                                 std::uint16_t held_for)
+    -> std::vector<std::byte> {
+  std::vector<std::byte> payload;
+  bytes::Appender append{payload};
+  append.u16_be(counter);
+  append.u16_be(acknowledged);
+  append.u16_be(held_for);
+  return packet(ChannelFrameType::data_ack, payload);
+}
+
 }  // namespace libchiaking::net::transport::rudp

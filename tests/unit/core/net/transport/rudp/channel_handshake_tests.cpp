@@ -2,8 +2,10 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <deque>
 #include <variant>
+#include <vector>
 
 namespace rudp_test {
 namespace {
@@ -148,6 +150,95 @@ TEST(ChannelHandshake, AnswersEveryKeepaliveAndAStrayReply) {
   EXPECT_EQ(channel.stage(), Stage::idle);
   EXPECT_FALSE(channel.process(handshake::TheirAck{}));
   EXPECT_EQ(channel.context().unexpected_events, 1U);
+}
+
+TEST(ChannelHandshake, SendsDataOnlyOnceEstablishedAndCountsItInLaterFrames) {
+  constexpr std::uint16_t counter = 0x4c46;
+  ChannelHandshake channel{counter, Pace::at_once};
+  const std::vector<std::byte> message{std::byte{0x01}, std::byte{0x02}};
+  EXPECT_FALSE(channel.process(handshake::OwnData{message}));
+  EXPECT_EQ(channel.context().unexpected_events, 1U);
+  EXPECT_TRUE(channel.process(handshake::TheirInit{.counter = 0x8df8}));
+  static_cast<void>(channel.take_effects());
+  EXPECT_TRUE(channel.process(handshake::TheirAck{}));
+  ASSERT_EQ(channel.stage(), Stage::established);
+
+  EXPECT_TRUE(channel.process(handshake::OwnData{message}));
+  EXPECT_TRUE(channel.process(handshake::OwnData{message}));
+  auto effects = channel.take_effects();
+  ASSERT_EQ(effects.size(), 2U);
+  EXPECT_EQ(std::get<handshake::SendData>(effects[0]).counter, 0x4c47);
+  EXPECT_EQ(std::get<handshake::SendData>(effects[0]).message, message);
+  EXPECT_EQ(std::get<handshake::SendData>(effects[1]).counter, 0x4c48);
+
+  EXPECT_TRUE(channel.process(handshake::TheirKeepalive{.counter = 0x8df9}));
+  effects = channel.take_effects();
+  ASSERT_EQ(effects.size(), 3U);
+  EXPECT_EQ(std::get<handshake::SendData>(effects[2]).counter, 0x4c48);
+  EXPECT_EQ(std::get<handshake::SendKeepalive>(effects[0]).counter, 0x4c49);
+  EXPECT_EQ(std::get<handshake::SendKeepaliveAck>(effects[1]).counter, 0x4c49);
+  EXPECT_EQ(std::get<handshake::SendKeepaliveAck>(effects[1]).acknowledged,
+            0x8df9);
+}
+
+TEST(ChannelHandshake, SendsItsDataAgainWithEachKeepaliveUntilAcknowledged) {
+  ChannelHandshake channel{0x4c46, Pace::at_once};
+  EXPECT_TRUE(channel.process(handshake::TheirInit{.counter = 0x8df8}));
+  EXPECT_TRUE(channel.process(handshake::TheirAck{}));
+  static_cast<void>(channel.take_effects());
+  const std::vector<std::byte> message{std::byte{0x07}};
+  EXPECT_TRUE(channel.process(handshake::OwnData{message}));
+  static_cast<void>(channel.take_effects());
+  EXPECT_TRUE(channel.process(handshake::TheirKeepalive{.counter = 0x8df9}));
+  auto effects = channel.take_effects();
+  ASSERT_EQ(effects.size(), 3U);
+  EXPECT_EQ(std::get<handshake::SendData>(effects[2]).counter, 0x4c47);
+  EXPECT_EQ(std::get<handshake::SendData>(effects[2]).message, message);
+  EXPECT_TRUE(channel.process(handshake::TheirDataAck{.acknowledged = 0x4c47}));
+  EXPECT_TRUE(channel.context().unacked);
+  EXPECT_TRUE(channel.process(handshake::TheirDataAck{.acknowledged = 0x4c48}));
+  EXPECT_FALSE(channel.context().unacked);
+  EXPECT_TRUE(channel.process(handshake::TheirKeepalive{.counter = 0x8df9}));
+  EXPECT_EQ(channel.take_effects().size(), 2U);
+}
+
+TEST(ChannelHandshake, AnInitOnceEstablishedIsRepliedWithTheNextCounter) {
+  ChannelHandshake channel{0x4c46, Pace::at_once};
+  EXPECT_TRUE(channel.process(handshake::TheirInit{.counter = 0x8df8}));
+  EXPECT_TRUE(channel.process(handshake::TheirAck{}));
+  EXPECT_TRUE(channel.process(handshake::OwnData{{std::byte{0x07}}}));
+  static_cast<void>(channel.take_effects());
+  EXPECT_TRUE(channel.process(handshake::TheirInit{.counter = 0x1000}));
+  auto effects = channel.take_effects();
+  ASSERT_EQ(effects.size(), 1U);
+  const auto& reply = std::get<handshake::SendInitReply>(effects[0]);
+  EXPECT_EQ(reply.counter, 0x4c48);
+  EXPECT_EQ(reply.acknowledged, 0x1001);
+  EXPECT_FALSE(channel.context().unacked);
+  EXPECT_TRUE(channel.process(handshake::TheirReply{.counter = 0x1000}));
+  effects = channel.take_effects();
+  ASSERT_EQ(effects.size(), 1U);
+  EXPECT_EQ(std::get<handshake::SendAck>(effects[0]).counter, 0x4c48);
+}
+
+TEST(ChannelHandshake, AcknowledgesEveryDataFrameInEveryState) {
+  ChannelHandshake channel{0x4c48, Pace::when_ready};
+  EXPECT_TRUE(channel.process(handshake::TheirData{.counter = 0x8df9}));
+  auto effects = channel.take_effects();
+  ASSERT_EQ(effects.size(), 1U);
+  const auto& first = std::get<handshake::SendDataAck>(effects[0]);
+  EXPECT_EQ(first.counter, 0x4c49);
+  EXPECT_EQ(first.acknowledged, 0x8dfa);
+  EXPECT_EQ(channel.stage(), Stage::idle);
+
+  EXPECT_TRUE(channel.process(handshake::Greet{}));
+  static_cast<void>(channel.take_effects());
+  EXPECT_TRUE(channel.process(handshake::TheirReply{.counter = 0x8df8}));
+  static_cast<void>(channel.take_effects());
+  EXPECT_TRUE(channel.process(handshake::TheirData{.counter = 0xffff}));
+  effects = channel.take_effects();
+  ASSERT_EQ(effects.size(), 1U);
+  EXPECT_EQ(std::get<handshake::SendDataAck>(effects[0]).acknowledged, 0x0000);
 }
 
 }  // namespace

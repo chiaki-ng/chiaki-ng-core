@@ -24,6 +24,7 @@
 #include "src/core/psn/party/division.hpp"
 #include "src/core/psn/party/member_channels.hpp"
 #include "src/core/psn/party/member_data.hpp"
+#include "src/core/psn/party/member_mute.hpp"
 #include "src/core/psn/party/session_message.hpp"
 #include "src/core/psn/party/signalling.hpp"
 #include "src/core/psn/rest/push/push.hpp"
@@ -93,6 +94,8 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
     /// push connection to open before going ahead without it; as long as
     /// any step may take.
     std::chrono::milliseconds push_wait{std::chrono::seconds{30}};
+    /// @brief What the user chose for the visit.
+    VoiceChatOptions options{};
   };
 
   /// @brief The STUN server a party's members use.
@@ -171,6 +174,11 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
   ///
   /// @param muted Whether to mute.
   void set_microphone_muted(bool muted);
+  /// @brief Queues muting or unmuting one member for the user only.
+  ///
+  /// @param account_id The member.
+  /// @param muted Whether to mute them.
+  void set_member_muted(std::uint64_t account_id, bool muted);
   /// @brief Queues a microphone block.
   ///
   /// @param samples The block.
@@ -190,6 +198,13 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
     /// @brief Whether to mute.
     bool muted{};
   };
+  /// @brief Command: mute or unmute one member for the user only.
+  struct MemberMuteCommand {
+    /// @brief The member.
+    std::uint64_t account_id{};
+    /// @brief Whether to mute them.
+    bool muted{};
+  };
   /// @brief Command: a party notification arrived.
   struct PushCommand {
     /// @brief The notification.
@@ -199,8 +214,8 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
   /// pushes may have been missed.
   struct CatchUpCommand {};
   /// @brief Anything queued for the visit thread.
-  using Command =
-      std::variant<LeaveCommand, MuteCommand, PushCommand, CatchUpCommand>;
+  using Command = std::variant<LeaveCommand, MuteCommand, MemberMuteCommand,
+                               PushCommand, CatchUpCommand>;
   /// @brief One microphone block.
   using MicrophoneBlock = std::array<std::int16_t, samples_per_frame>;
 
@@ -229,6 +244,11 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
     std::uint32_t signalling_version{};
     /// @brief Whether the user's table was sent to them through PSN.
     bool told{};
+    /// @brief Whether they said they muted the user.
+    bool muted_you{};
+    /// @brief The sequence number of the last mute message taken from them;
+    /// an older or repeated one is ignored.
+    std::uint32_t mute_sequence{};
   };
 
   /// @brief A member greeting channel on the bridge connection.
@@ -262,6 +282,13 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
     net::transport::rudp::ChannelHandshakeId id;
     /// @brief The handshake.
     net::transport::rudp::channel_handshake::ChannelHandshake handshake;
+    /// @brief Whether the member acknowledged on this channel that the user
+    /// muted them; nothing until told either way, or after the member
+    /// started the exchange over.
+    std::optional<bool> told_muted;
+    /// @brief The mute state of the data frame sent and not yet
+    /// acknowledged on this channel, if any.
+    std::optional<bool> telling;
   };
   /// @brief RUDP exchanges on one connection, by stream.
   using RudpChannels = std::map<std::uint16_t, RudpChannel>;
@@ -273,9 +300,10 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
     /// @param who The member.
     /// @param timings How long each step may take.
     /// @param first_seen When the member was first seen without a path.
+    /// @param reach Whether the user may connect to the member directly.
     DirectPath(psn::party::PartyMember who, direct_link::Timings timings,
-               std::chrono::microseconds first_seen)
-        : member(who), link(timings, first_seen) {}
+               std::chrono::microseconds first_seen, direct_link::Reach reach)
+        : member(who), link(timings, first_seen, reach) {}
 
     /// @brief The member.
     psn::party::PartyMember member;
@@ -443,6 +471,40 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
   ///
   /// @param table The table.
   void handle_user_table(const psn::party::UserTable& table);
+  /// @brief Handles a member's message in a data frame: a mute message
+  /// about the user from the member the channel leads to, newer than the
+  /// last one taken from them, changes whether they muted the user.
+  ///
+  /// @param message The frame's payload after its counter.
+  /// @param account_id The member the channel leads to; zero while unknown.
+  void handle_member_message(std::span<const std::byte> message,
+                             std::uint64_t account_id);
+  /// @brief The member whose seat a bridge connection stream leads to.
+  ///
+  /// @param stream The stream.
+  /// @return The member's account id, or zero while unknown.
+  auto member_on_stream(std::uint16_t stream) const -> std::uint64_t;
+  /// @brief Tells a member on each established RUDP channel to them, on the
+  /// bridge connection and directly, whether the user muted them, where the
+  /// channel was told otherwise or, while muted, not at all.
+  ///
+  /// @param account_id The member.
+  void tell_member_muted(std::uint64_t account_id);
+  /// @brief Tells a member on one RUDP channel whether the user muted them,
+  /// when the channel is established and was last told, or is being told,
+  /// otherwise or, while muted, not at all. The channel counts as told once
+  /// the member acknowledges the frame.
+  ///
+  /// @param connection The connection the channel is on.
+  /// @param stream The channel.
+  /// @param channel The exchange.
+  /// @param account_id The member.
+  void tell_member_muted_on(platform::PeerConnection& connection,
+                            std::uint16_t stream, RudpChannel& channel,
+                            std::uint64_t account_id);
+  /// @brief Hands the audio thread the members the user muted and their
+  /// bridge seats, whose audio is not played.
+  void refresh_silenced();
   /// @brief Remembers the first line the user's audio can go out on.
   ///
   /// @param lines The lines as answered.
@@ -512,17 +574,21 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
   auto rudp_channel(RudpChannels& channels, std::uint16_t stream,
                     net::transport::rudp::channel_handshake::Pace pace)
       -> RudpChannel&;
-  /// @brief Answers an RUDP packet on a member channel.
+  /// @brief Answers an RUDP packet on a member channel, hands on a data
+  /// frame's message and, once the exchange is established, tells the
+  /// member whether the user muted them.
   ///
   /// @param connection The connection the channel is on.
   /// @param channels The connection's exchanges.
   /// @param stream The channel.
   /// @param data The message.
   /// @param pace When the user sends its init on the channel.
+  /// @param account_id The member the channel leads to; zero while unknown.
   /// @return Whether it was an RUDP packet.
   auto handle_rudp(platform::PeerConnection& connection, RudpChannels& channels,
                    std::uint16_t stream, std::span<const std::byte> data,
-                   net::transport::rudp::channel_handshake::Pace pace) -> bool;
+                   net::transport::rudp::channel_handshake::Pace pace,
+                   std::uint64_t account_id) -> bool;
   /// @brief Sends the frames an RUDP exchange asked for.
   ///
   /// @param connection The connection the channel is on.
@@ -549,7 +615,8 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
   /// @param arrival The packet and where it came from.
   void receive_audio(Arrival arrival);
   /// @brief Moves the packets handed over into their voices' buffers,
-  /// dropping the bridge's audio of members heard directly.
+  /// dropping the bridge's audio of members heard directly and all audio of
+  /// members the user muted.
   void absorb_arrivals();
   /// @brief Decodes a voice's due packets until a frame of samples is ready,
   /// putting silence in place of a lost packet.
@@ -734,6 +801,10 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
   psn::party::Signalling signalling_;
   /// @brief Packets sent to each member, by account id.
   std::map<std::uint64_t, std::uint32_t> sent_packets_;
+  /// @brief Messages sent to each member in data frames, by account id.
+  std::map<std::uint64_t, std::uint32_t> sent_messages_;
+  /// @brief The members the user muted for the rest of the visit.
+  std::set<std::uint64_t> muted_members_;
   /// @brief Joins each member's divided messages, by account id.
   std::map<std::uint64_t, psn::party::Division> divisions_;
   /// @brief The direct path to each member, by account id. A path stays
@@ -770,6 +841,12 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
   /// @brief The bridge seats of members heard directly, whose bridge audio
   /// is not played. Guarded by #audio_mutex_.
   std::set<std::string> direct_seats_;
+  /// @brief The members the user muted, whose direct audio is not played.
+  /// Guarded by #audio_mutex_.
+  std::set<std::uint64_t> silenced_accounts_;
+  /// @brief The bridge seats of the members the user muted, whose bridge
+  /// audio is not played. Guarded by #audio_mutex_.
+  std::set<std::string> silenced_seats_;
 
   /// @brief The visit thread.
   platform::Thread visit_thread_;

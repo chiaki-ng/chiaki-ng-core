@@ -7,7 +7,11 @@
 /// The machine only decides. Each event queues the frames to send in its
 /// context; the owner encodes them with ChannelFrameCodec and sends them.
 /// The channel may lose frames, so a repeated init or init reply is
-/// answered again every time it arrives.
+/// answered again every time it arrives. Once established, the exchange
+/// also carries data frames both ways; each one this side sends moves its
+/// counter on by one, and each one the other side sends is acknowledged.
+/// This side's latest data frame is sent again with every keepalive until
+/// the other side acknowledges it.
 #pragma once
 
 #include "src/core/net/transport/rudp/channel_frame_codec.hpp"
@@ -17,7 +21,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <optional>
 #include <variant>
+#include <vector>
 
 namespace libchiaking::net::transport::rudp::channel_handshake {
 /// @brief Boost.SML, which the machine is written in.
@@ -88,6 +94,23 @@ struct TheirKeepalive {
   /// @brief The keepalive's counter.
   std::uint16_t counter{};
 };
+/// @brief Event: the other side's data frame arrived.
+struct TheirData {
+  /// @brief The data frame's counter.
+  std::uint16_t counter{};
+};
+/// @brief Event: this side has a message to send in a data frame; taken
+/// only once the exchange is established. It replaces a data frame not yet
+/// acknowledged.
+struct OwnData {
+  /// @brief The message.
+  std::vector<std::byte> message;
+};
+/// @brief Event: the other side acknowledged a data frame.
+struct TheirDataAck {
+  /// @brief The acknowledged data frame's counter plus one.
+  std::uint16_t acknowledged{};
+};
 
 /// @brief Effect: send this side's init.
 struct SendInit {
@@ -110,26 +133,48 @@ struct SendAck {
 };
 /// @brief Effect: send a keepalive.
 struct SendKeepalive {
-  /// @brief This side's counter plus one.
+  /// @brief This side's next counter: its counter plus one and the data
+  /// frames it sent.
   std::uint16_t counter{};
 };
 /// @brief Effect: answer the other side's keepalive.
 struct SendKeepaliveAck {
-  /// @brief This side's counter plus one.
+  /// @brief This side's next counter, as in SendKeepalive.
   std::uint16_t counter{};
   /// @brief The keepalive's counter.
+  std::uint16_t acknowledged{};
+};
+/// @brief Effect: send a data frame.
+struct SendData {
+  /// @brief This side's next counter before the frame, which the frame
+  /// carries.
+  std::uint16_t counter{};
+  /// @brief The message.
+  std::vector<std::byte> message;
+};
+/// @brief Effect: acknowledge the other side's data frame at once.
+struct SendDataAck {
+  /// @brief This side's next counter, as in SendKeepalive.
+  std::uint16_t counter{};
+  /// @brief The data frame's counter plus one.
   std::uint16_t acknowledged{};
 };
 
 /// @brief Any frame the machine can ask for.
 using Effect = std::variant<SendInit, SendInitReply, SendAck, SendKeepalive,
-                            SendKeepaliveAck>;
+                            SendKeepaliveAck, SendData, SendDataAck>;
 
 /// @brief The machine's data: this side's counter and pace, the frames
 /// asked for and the events refused.
 struct Context {
   /// @brief This side's counter; it does not change during an exchange.
   std::uint16_t counter{};
+  /// @brief Data frames this side sent; its next counter is counter plus
+  /// one plus this.
+  std::uint16_t sent{};
+  /// @brief This side's latest data frame, until the other side
+  /// acknowledges it.
+  std::optional<SendData> unacked;
   /// @brief When this side sends its init.
   Pace pace{Pace::when_ready};
   /// @brief Frames asked for and not yet taken, oldest first.
@@ -146,8 +191,13 @@ struct Context {
 /// init is out, every init is answered with a reply. A reply is
 /// acknowledged every time it arrives, and establishes the exchange once
 /// this side's init is out; an acknowledgement establishes it too. Every
-/// keepalive gets a keepalive and a keepalive acknowledgement back, in
-/// every state.
+/// keepalive gets a keepalive and a keepalive acknowledgement back, and
+/// every data frame an acknowledgement, in every state. This side sends a
+/// data frame only once established, and sends its unacknowledged one again
+/// after each keepalive. Once data frames went out, replies and
+/// acknowledgements carry this side's next counter. An init arriving once
+/// established starts the exchange over on the other side: it is replied
+/// to, and the unacknowledged data frame is dropped.
 struct Fsm {
   /// @brief Builds the transition table.
   ///
@@ -163,9 +213,22 @@ struct Fsm {
       context.effects.emplace_back(SendInit{context.counter});
     };
     const auto hold = [](const TheirInit&, Context&) {};
-    const auto send_reply = [](const TheirInit& event, Context& context) {
-      context.effects.emplace_back(SendInitReply{
-          context.counter, static_cast<std::uint16_t>(event.counter + 1U)});
+    const auto next = [](const Context& context) {
+      return static_cast<std::uint16_t>(context.counter + 1U + context.sent);
+    };
+    const auto reply_counter = [next](const Context& context) {
+      return context.sent == 0 ? context.counter : next(context);
+    };
+    const auto send_reply = [reply_counter](const TheirInit& event,
+                                            Context& context) {
+      context.effects.emplace_back(
+          SendInitReply{reply_counter(context),
+                        static_cast<std::uint16_t>(event.counter + 1U)});
+    };
+    const auto restart = [send_reply](const TheirInit& event,
+                                      Context& context) {
+      context.unacked.reset();
+      send_reply(event, context);
     };
     const auto send_init_and_reply = [](const TheirInit& event,
                                         Context& context) {
@@ -173,15 +236,31 @@ struct Fsm {
       context.effects.emplace_back(SendInitReply{
           context.counter, static_cast<std::uint16_t>(event.counter + 1U)});
     };
-    const auto send_ack = [](const TheirReply& event, Context& context) {
-      context.effects.emplace_back(
-          SendAck{static_cast<std::uint16_t>(context.counter + 1U),
-                  static_cast<std::uint16_t>(event.counter + 1U)});
+    const auto send_ack = [next](const TheirReply& event, Context& context) {
+      context.effects.emplace_back(SendAck{
+          next(context), static_cast<std::uint16_t>(event.counter + 1U)});
     };
-    const auto keep_alive = [](const TheirKeepalive& event, Context& context) {
-      const auto own = static_cast<std::uint16_t>(context.counter + 1U);
+    const auto keep_alive = [next](const TheirKeepalive& event,
+                                   Context& context) {
+      const auto own = next(context);
       context.effects.emplace_back(SendKeepalive{own});
       context.effects.emplace_back(SendKeepaliveAck{own, event.counter});
+      if (context.unacked) context.effects.emplace_back(*context.unacked);
+    };
+    const auto acknowledged = [](const TheirDataAck& event, Context& context) {
+      if (context.unacked &&
+          event.acknowledged ==
+              static_cast<std::uint16_t>(context.unacked->counter + 1U))
+        context.unacked.reset();
+    };
+    const auto acknowledge = [next](const TheirData& event, Context& context) {
+      context.effects.emplace_back(SendDataAck{
+          next(context), static_cast<std::uint16_t>(event.counter + 1U)});
+    };
+    const auto send_data = [next](const OwnData& event, Context& context) {
+      context.unacked = SendData{next(context), event.message};
+      context.effects.emplace_back(*context.unacked);
+      ++context.sent;
     };
     const auto absorb = [] {};
 
@@ -195,6 +274,7 @@ struct Fsm {
         state<IdleState> + event<Ready> / absorb,
         state<IdleState> + event<TheirReply> / send_ack,
         state<IdleState> + event<TheirKeepalive> / keep_alive,
+        state<IdleState> + event<TheirData> / acknowledge,
 
         state<HeldState> + event<TheirInit>[ready] / send_init =
             state<CrossedState>,
@@ -203,6 +283,7 @@ struct Fsm {
         state<HeldState> + event<Ready> / send_init = state<CrossedState>,
         state<HeldState> + event<TheirReply> / send_ack,
         state<HeldState> + event<TheirKeepalive> / keep_alive,
+        state<HeldState> + event<TheirData> / acknowledge,
 
         state<OfferedState> + event<TheirInit> / send_reply =
             state<RepliedState>,
@@ -212,6 +293,7 @@ struct Fsm {
             state<EstablishedState>,
         state<OfferedState> + event<TheirAck> = state<EstablishedState>,
         state<OfferedState> + event<TheirKeepalive> / keep_alive,
+        state<OfferedState> + event<TheirData> / acknowledge,
 
         state<CrossedState> + event<TheirInit> / send_reply =
             state<RepliedState>,
@@ -221,6 +303,7 @@ struct Fsm {
             state<EstablishedState>,
         state<CrossedState> + event<TheirAck> = state<EstablishedState>,
         state<CrossedState> + event<TheirKeepalive> / keep_alive,
+        state<CrossedState> + event<TheirData> / acknowledge,
 
         state<RepliedState> + event<TheirInit> / send_reply,
         state<RepliedState> + event<Greet> / absorb,
@@ -229,13 +312,17 @@ struct Fsm {
             state<EstablishedState>,
         state<RepliedState> + event<TheirAck> = state<EstablishedState>,
         state<RepliedState> + event<TheirKeepalive> / keep_alive,
+        state<RepliedState> + event<TheirData> / acknowledge,
 
-        state<EstablishedState> + event<TheirInit> / send_reply,
+        state<EstablishedState> + event<TheirInit> / restart,
         state<EstablishedState> + event<Greet> / absorb,
         state<EstablishedState> + event<Ready> / absorb,
         state<EstablishedState> + event<TheirReply> / send_ack,
         state<EstablishedState> + event<TheirAck> / absorb,
-        state<EstablishedState> + event<TheirKeepalive> / keep_alive);
+        state<EstablishedState> + event<TheirKeepalive> / keep_alive,
+        state<EstablishedState> + event<TheirData> / acknowledge,
+        state<EstablishedState> + event<OwnData> / send_data,
+        state<EstablishedState> + event<TheirDataAck> / acknowledged);
   }
 };
 

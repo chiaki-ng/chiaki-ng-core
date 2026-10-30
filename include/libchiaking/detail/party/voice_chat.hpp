@@ -82,6 +82,13 @@ struct VoiceMember {
   bool talking{};
   /// @brief Whether the member muted their microphone.
   bool muted{};
+  /// @brief Whether the user muted this member with
+  /// VoiceChat::set_member_muted, so their audio is not played. Always false
+  /// for the user.
+  bool muted_by_you{};
+  /// @brief Whether this member said they muted the user, so the user's
+  /// audio may not be played on their side. Always false for the user.
+  bool muted_you{};
 
   /// @brief Compares two members field by field.
   friend auto operator==(const VoiceMember&, const VoiceMember&)
@@ -106,6 +113,20 @@ struct VoiceChatStatus {
 
   /// @brief Compares two statuses field by field.
   friend auto operator==(const VoiceChatStatus&, const VoiceChatStatus&)
+      -> bool = default;
+};
+
+/// @brief What the user chose for one visit. Plain data.
+struct VoiceChatOptions {
+  /// @brief Whether to connect through PSN's voice bridge only, never
+  /// directly to other members, so no member learns the user's network
+  /// addresses. The user's member data says so, and each member's request to
+  /// connect directly is refused. Off by default: members connect directly
+  /// when they can.
+  bool bridge_only{false};
+
+  /// @brief Compares two choices field by field.
+  friend auto operator==(const VoiceChatOptions&, const VoiceChatOptions&)
       -> bool = default;
 };
 
@@ -161,6 +182,19 @@ class VoiceChat {
   ///
   /// @param muted Whether to mute.
   void set_microphone_muted(bool muted);
+  /// @brief Mutes or unmutes one member for the user only: the member's
+  /// audio is no longer played, through the bridge or directly, while the
+  /// other members still hear them. The member is told, so their app can
+  /// show that the user muted them.
+  ///
+  /// Only queues the change; VoiceChatListener::on_status reports it in
+  /// VoiceMember::muted_by_you. The choice lasts for the rest of the visit,
+  /// whichever way the member's audio comes, and is told again on each new
+  /// connection to them. The user's own account is ignored.
+  ///
+  /// @param account_id The member's PSN account id.
+  /// @param muted Whether to mute them.
+  void set_member_muted(std::uint64_t account_id, bool muted);
   /// @brief Hands the visit one block of captured microphone audio.
   ///
   /// @param samples samples_per_frame signed 16-bit mono samples at
@@ -233,10 +267,12 @@ class PartyVoice {
   /// @param party_id The party's session id, such as from a party
   ///     invitation.
   /// @param listener Receives status and audio; must outlive the visit.
+  /// @param options What the user chose for the visit.
   /// @return The running visit.
   /// @retval VoiceJoinRefusal The reason it could not start.
   [[nodiscard]] auto join(users::PsUser& user, std::string_view party_id,
-                          VoiceChatListener& listener)
+                          VoiceChatListener& listener,
+                          VoiceChatOptions options = {})
       -> Expected<std::unique_ptr<VoiceChat>, VoiceJoinRefusal>;
   /// @brief Starts a new invite-only party with the user as its first member
   /// and a visit to its voice chat.
@@ -250,11 +286,13 @@ class PartyVoice {
   ///
   /// @param user The signed-in user; must outlive the visit.
   /// @param listener Receives status and audio; must outlive the visit.
+  /// @param options What the user chose for the visit.
   /// @return The running visit.
   /// @retval VoiceJoinRefusal The reason it could not start; never
   ///     VoiceJoinRefusal::invalid_party.
   [[nodiscard]] auto start_party(users::PsUser& user,
-                                 VoiceChatListener& listener)
+                                 VoiceChatListener& listener,
+                                 VoiceChatOptions options = {})
       -> Expected<std::unique_ptr<VoiceChat>, VoiceJoinRefusal>;
 
  private:

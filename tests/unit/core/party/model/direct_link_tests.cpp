@@ -481,5 +481,64 @@ TEST(DirectLink, DoesNotOfferAgainOnItsOwnOnceBridged) {
   EXPECT_EQ(direct.path.stage(), Stage::bridged);
 }
 
+TEST(DirectLink, KeepingToTheBridgeNeverOffersAndRefusesEveryAttempt) {
+  DirectLink path{dl::Timings{}, at(0), dl::Reach::bridge_only};
+  EXPECT_TRUE(path.process(dl::Tick{.now = at(60), .may_offer = true}));
+  EXPECT_TRUE(path.take_effects().empty());
+  EXPECT_EQ(path.stage(), Stage::untried);
+
+  EXPECT_TRUE(path.process(dl::OfferArrived{.now = at(61), .sdp = "offer"}));
+  auto effects = path.take_effects();
+  EXPECT_EQ(count<dl::OpenAnswer>(effects), 0);
+  auto fallback = fallback_of(effects);
+  ASSERT_TRUE(fallback);
+  EXPECT_EQ(fallback->reason, FallbackReason::bridge_only);
+  EXPECT_EQ(fallback->retry_count, 0);
+  EXPECT_EQ(path.stage(), Stage::bridged);
+
+  EXPECT_TRUE(
+      path.process(dl::ReconnectAsked{.now = at(62), .retry_count = 1}));
+  effects = path.take_effects();
+  EXPECT_EQ(count<dl::OpenOffer>(effects), 0);
+  fallback = fallback_of(effects);
+  ASSERT_TRUE(fallback);
+  EXPECT_EQ(fallback->reason, FallbackReason::bridge_only);
+  EXPECT_EQ(fallback->retry_count, 1);
+  EXPECT_EQ(path.context().retry_count, 2);
+
+  EXPECT_TRUE(
+      path.process(dl::ReconnectAsked{.now = at(63), .retry_count = 1}));
+  EXPECT_TRUE(path.take_effects().empty());
+  EXPECT_EQ(path.context().stale_events, 1U);
+
+  EXPECT_TRUE(
+      path.process(dl::ReconnectAsked{.now = at(64), .retry_count = 5}));
+  fallback = fallback_of(path.take_effects());
+  ASSERT_TRUE(fallback);
+  EXPECT_EQ(fallback->retry_count, 5);
+  EXPECT_EQ(path.context().retry_count, 6);
+
+  EXPECT_TRUE(path.process(dl::FallbackAsked{.retry_count = 6}));
+  fallback = fallback_of(path.take_effects());
+  ASSERT_TRUE(fallback);
+  EXPECT_EQ(fallback->reason, FallbackReason::using_bridge);
+  EXPECT_EQ(path.stage(), Stage::bridged);
+  EXPECT_TRUE(path.process(dl::Tick{.now = at(600), .may_offer = true}));
+  EXPECT_TRUE(path.take_effects().empty());
+}
+
+TEST(DirectLink, KeepingToTheBridgeRefusesAFirstReconnectRequest) {
+  DirectLink path{dl::Timings{}, at(0), dl::Reach::bridge_only};
+  EXPECT_TRUE(path.process(dl::ReconnectAsked{.now = at(1), .retry_count = 0}));
+  const auto effects = path.take_effects();
+  EXPECT_EQ(count<dl::OpenOffer>(effects), 0);
+  const auto fallback = fallback_of(effects);
+  ASSERT_TRUE(fallback);
+  EXPECT_EQ(fallback->reason, FallbackReason::bridge_only);
+  EXPECT_EQ(fallback->retry_count, 0);
+  EXPECT_EQ(path.context().retry_count, 1);
+  EXPECT_EQ(path.stage(), Stage::bridged);
+}
+
 }  // namespace
 }  // namespace party_test

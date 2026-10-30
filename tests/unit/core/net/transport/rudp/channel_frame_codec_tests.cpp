@@ -85,6 +85,38 @@ TEST(ChannelFrameCodec, ReadsLenientlyButNeedsTheHeaderAndACounter) {
   EXPECT_EQ(hex(long_length->payload), "54c6aaaa");
 }
 
+constexpr std::string_view captured_data =
+    "01001c01811c000700708df901000000020000002a00000000000000a18601000000"
+    "00000000000000000000010000000000000001000000000000001581e97df4102211"
+    "a1860100000000000000000000000000000000000000000000000000000000000000"
+    "00000000000000000000000000000000000000000000000000000000000000000000"
+    "00000000000000000000000000000000000000000000000000000000000000000000"
+    "000000000000000000006800000030653566336331612d376434322d346238652d39"
+    "6136312d6332643437663862336539300000000004000000010000002a0000000000"
+    "0000a18601000000000000000000000000001581e97df4102211a186010000000000"
+    "00000000000000000101000000000000";
+
+TEST(ChannelFrameCodec, ReadsAndWritesDataFramesAndTheirAcknowledgements) {
+  const auto packet = bytes(captured_data);
+  ASSERT_EQ(packet.size(), 288U);
+  const auto frame = ChannelFrameCodec::decode(packet);
+  ASSERT_TRUE(frame);
+  EXPECT_EQ(frame->type, std::to_underlying(ChannelFrameType::data));
+  EXPECT_EQ(frame->counter, 0x8df9);
+  ASSERT_EQ(frame->payload.size(), 278U);
+  EXPECT_EQ(hex(ChannelFrameCodec::data(0x8df9,
+                                        std::span{frame->payload}.subspan(2))),
+            captured_data);
+  EXPECT_EQ(hex(ChannelFrameCodec::data_ack(0x4c49, 0x8dfa, 0x012c)),
+            "01000c00800c000724704c498dfa012c");
+  const auto ack =
+      ChannelFrameCodec::decode(bytes("01000c00800c000724708df94c48012c"));
+  ASSERT_TRUE(ack);
+  EXPECT_EQ(ack->type, std::to_underlying(ChannelFrameType::data_ack));
+  EXPECT_EQ(ack->counter, 0x8df9);
+  EXPECT_EQ(hex(ack->payload), "8df94c48012c");
+}
+
 TEST(ChannelFrameCodec, ReadsBackWhatItWrites) {
   const auto written = ChannelFrameCodec::init_reply(0xabab, 0x5f75, id);
   const auto read = ChannelFrameCodec::decode(written);

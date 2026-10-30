@@ -1,5 +1,7 @@
 #include "tests/unit/core/party/voice_rig.hpp"
 
+#include "src/core/net/transport/rudp/channel_frame_codec.hpp"
+#include "src/core/psn/party/member_mute.hpp"
 #include "src/core/utils/text/hex.hpp"
 
 #include <gtest/gtest.h>
@@ -121,6 +123,32 @@ TEST(PartyVoiceVisit, StartsANewPartyAndTalksAsItsFirstMember) {
   visit->leave();
   EXPECT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::left));
   EXPECT_EQ(rig.http.count("/party-1/members/1234567890123456789"), 1);
+}
+
+TEST(PartyVoiceVisit, StartsANewPartyKeepingToTheBridgeWhenAsked) {
+  Rig rig;
+  rig.options.bridge_only = true;
+  rig.accept_new_party();
+  auto visit = rig.new_party();
+  ASSERT_TRUE(visit->start());
+  ASSERT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::live));
+  const auto created = rig.http.request_to("POST", sessions);
+  ASSERT_TRUE(created);
+  EXPECT_NE(
+      created->body.find(
+          R"("customData4":")" +
+          member_data(R"(["","","1","1","6.2.0","0","0","0","",""])") + R"(")"),
+      std::string::npos);
+  const auto patched = rig.http.bodies_of("PATCH", "/party-1/members/me");
+  EXPECT_TRUE(std::ranges::any_of(patched, [](const std::string& body) {
+    return body ==
+           R"({"customData4":")" +
+               member_data(
+                   R"(["","","1","1","6.2.0","0","0","0","b-1\np-me",""])") +
+               R"("})";
+  }));
+  visit->leave();
+  EXPECT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::left));
 }
 
 TEST(PartyVoiceVisit, ARefusedNewPartyFailsWithoutJoiningOrLeaving) {
@@ -910,6 +938,384 @@ TEST(PartyVoiceVisit, AnswersTheMembersOfferWhenOffersCrossAndItsIdIsLower) {
   EXPECT_TRUE(direct_rig.wait(
       [&] { return direct_rig.sent(R"("type":"answer")") == 1; }));
   EXPECT_EQ(direct_rig.sent(R"("bridge_fallback")"), 0U);
+  direct_rig.leave();
+}
+
+TEST(PartyVoiceVisit, KeepsToTheBridgeAndRefusesEveryDirectAttemptWhenAsked) {
+  DirectRig direct_rig;
+  auto& rig = direct_rig.rig;
+  rig.options.bridge_only = true;
+  rig.timings.offer_wait = std::chrono::milliseconds{50};
+  direct_rig.start();
+  const auto joined = rig.http.body_of("POST", "/party-1/members");
+  EXPECT_NE(
+      joined.find(member_data(R"(["","","1","1","6.2.0","0","0","0","",""])")),
+      std::string::npos);
+  const auto patched = rig.http.bodies_of("PATCH", "/party-1/members/me");
+  ASSERT_GE(patched.size(), 2U);
+  EXPECT_EQ(
+      patched[1],
+      R"({"customData4":")" +
+          member_data(R"(["","","1","1","6.2.0","0","0","0","b-1\np-me",""])") +
+          R"("})");
+  direct_rig.pause(std::chrono::milliseconds{300});
+  EXPECT_EQ(rig.peers.count(), 1U);
+  EXPECT_EQ(direct_rig.sent(R"("type":"offer")"), 0U);
+
+  direct_rig.send(DivisionType::topology, reconnect(0));
+  ASSERT_TRUE(direct_rig.wait(
+      [&] { return direct_rig.sent(R"("bridge_fallback")") == 1; }));
+  EXPECT_EQ(direct_rig.sent(R"("retry_count":0)"), 1U);
+  EXPECT_EQ(direct_rig.sent(R"("p2p_error_code":-2123525106)"), 1U);
+  direct_rig.send(
+      DivisionType::peer_signalling,
+      R"({"type":"offer","sdp":"their-offer","from":{"account_id":"42","platform":5}})");
+  ASSERT_TRUE(direct_rig.wait(
+      [&] { return direct_rig.sent(R"("bridge_fallback")") == 2; }));
+  EXPECT_EQ(direct_rig.sent(R"("retry_count":1)"), 1U);
+  direct_rig.send(DivisionType::topology, reconnect(2));
+  ASSERT_TRUE(direct_rig.wait(
+      [&] { return direct_rig.sent(R"("bridge_fallback")") == 3; }));
+  EXPECT_EQ(direct_rig.sent(R"("retry_count":2)"), 1U);
+  direct_rig.pause(std::chrono::milliseconds{200});
+  EXPECT_EQ(rig.peers.count(), 1U);
+  EXPECT_EQ(direct_rig.sent(R"("type":"answer")"), 0U);
+  EXPECT_EQ(direct_rig.sent(R"("type":"offer")"), 0U);
+  direct_rig.leave();
+}
+
+constexpr libchiaking::psn::party::PartyMember listed_ps5{.account_id = 42,
+                                                          .platform = 5};
+constexpr libchiaking::psn::party::PartyMember own{.account_id = account,
+                                                   .platform = 100001};
+
+auto mute_frames(const std::vector<std::string>& sent)
+    -> std::vector<libchiaking::psn::party::MemberMute> {
+  std::vector<libchiaking::psn::party::MemberMute> found;
+  for (const auto& text : sent) {
+    const auto frame =
+        libchiaking::net::transport::rudp::ChannelFrameCodec::decode(
+            hex_bytes(text));
+    if (!frame || frame->type != 0x0070) continue;
+    if (auto mute = libchiaking::psn::party::MemberMute::read(
+            std::span{frame->payload}.subspan(2)))
+      found.push_back(std::move(*mute));
+  }
+  return found;
+}
+
+auto their_mute(std::uint16_t counter, std::uint32_t sequence, bool muted)
+    -> std::string {
+  const auto mute = libchiaking::psn::party::MemberMute::create(
+      listed_ps5, own, sequence, "party-1", muted);
+  EXPECT_TRUE(mute);
+  std::string text;
+  if (!mute) return text;
+  libchiaking::text::append_hex(
+      text, libchiaking::net::transport::rudp::ChannelFrameCodec::data(
+                counter, mute->bytes()));
+  return text;
+}
+
+auto establish_bridge_rudp(Rig& rig, FakeConnection& bridge,
+                           std::uint16_t control, std::uint16_t rudp) -> bool {
+  const auto wait = [&](auto ready) {
+    return eventually(rig.signed_in.threading, rig.signed_in.steady, ready);
+  };
+  if (!wait([&] {
+        const auto labels = bridge.labels_copy();
+        return std::ranges::find(labels, "p-ps5_1") != labels.end();
+      }))
+    return false;
+  push_binary(bridge, rudp, "010014008014000780705eab03010100010036db7ba80582");
+  push_text(bridge, control, "hello");
+  push_text(bridge, control, ps5_table);
+  if (!wait([&] { return binary_hex(bridge, rudp).size() == 1; })) return false;
+  push_binary(bridge, rudp,
+              "0100160080160007a0705eababac03010100010036db7ba80582");
+  return wait([&] { return binary_hex(bridge, rudp).size() == 2; });
+}
+
+auto mute_hex(libchiaking::psn::party::PartyMember muter,
+              libchiaking::psn::party::PartyMember member,
+              std::uint16_t counter, std::uint32_t sequence, bool muted,
+              std::string_view party = "party-1") -> std::string {
+  const auto mute = libchiaking::psn::party::MemberMute::create(
+      muter, member, sequence, party, muted);
+  EXPECT_TRUE(mute);
+  std::string text;
+  if (!mute) return text;
+  libchiaking::text::append_hex(
+      text, libchiaking::net::transport::rudp::ChannelFrameCodec::data(
+                counter, mute->bytes()));
+  return text;
+}
+
+struct BridgeRudp {
+  Rig rig;
+  std::unique_ptr<VoiceChat::Core> visit;
+  FakeConnection* bridge{};
+  static constexpr std::uint16_t control = 5;
+  static constexpr std::uint16_t rudp = 7;
+
+  void start() {
+    visit = rig.visit();
+    ASSERT_TRUE(visit->start());
+    ASSERT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::live));
+    bridge = rig.peers.at(0);
+    ASSERT_NE(bridge, nullptr);
+    ASSERT_TRUE(establish_bridge_rudp(rig, *bridge, control, rudp));
+  }
+
+  template <class Ready>
+  auto wait(Ready ready) -> bool {
+    return eventually(rig.signed_in.threading, rig.signed_in.steady, ready);
+  }
+
+  auto sent() -> std::vector<std::string> { return binary_hex(*bridge, rudp); }
+
+  auto barrier() -> bool {
+    const auto before = sent().size();
+    push_binary(*bridge, rudp, "010008008008000740705eac");
+    return wait([&] {
+      const auto now = sent();
+      return now.size() >= before + 2 &&
+             std::ranges::any_of(
+                 now.begin() + static_cast<std::ptrdiff_t>(before), now.end(),
+                 [](const std::string& text) {
+                   return text.starts_with("01000a00800a00076070");
+                 });
+    });
+  }
+
+  auto host() -> libchiaking::party::VoiceMember {
+    const auto status = rig.recorder.last();
+    return status.members.size() == 2 ? status.members[1]
+                                      : libchiaking::party::VoiceMember{};
+  }
+
+  void leave() {
+    visit->leave();
+    EXPECT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::left));
+  }
+};
+
+TEST(PartyVoiceVisit, MutesAMemberForTheUserOnlyAndTellsThem) {
+  BridgeRudp bridge_rig;
+  bridge_rig.start();
+  auto& rig = bridge_rig.rig;
+  auto& bridge = *bridge_rig.bridge;
+  pf::Sleeper sleeper{rig.signed_in.threading, rig.signed_in.steady};
+
+  bridge_rig.visit->set_member_muted(ps5, true);
+  ASSERT_TRUE(bridge_rig.wait([&] { return bridge_rig.sent().size() == 3; }));
+  EXPECT_TRUE(bridge_rig.sent()[2].starts_with("01001c01811c00070070abac"));
+  auto told = mute_frames(bridge_rig.sent());
+  ASSERT_EQ(told.size(), 1U);
+  EXPECT_EQ(told[0].muter(), own);
+  EXPECT_EQ(told[0].member(), listed_ps5);
+  EXPECT_EQ(told[0].party_id(), "party-1");
+  EXPECT_EQ(told[0].sequence(), 1U);
+  EXPECT_TRUE(told[0].muted());
+  ASSERT_TRUE(bridge_rig.wait([&] { return bridge_rig.host().muted_by_you; }));
+  EXPECT_FALSE(rig.recorder.last().members[0].muted_by_you);
+
+  for (auto& packet : tone_frames(0, 7, "1", loud, 25))
+    bridge.push(std::move(packet));
+  static_cast<void>(sleeper.sleep_for(std::chrono::milliseconds{600}));
+  EXPECT_EQ(loud_frames(rig.recorder.peaks_copy()), 0U);
+
+  push_binary(bridge, BridgeRudp::rudp, "01000c00800c000724705eacabad012c");
+  bridge_rig.visit->set_member_muted(ps5, true);
+  ASSERT_TRUE(bridge_rig.barrier());
+  auto sent = bridge_rig.sent();
+  ASSERT_EQ(sent.size(), 5U);
+  EXPECT_EQ(sent[3], "01000800800800074070abad");
+  EXPECT_EQ(mute_frames(sent).size(), 1U);
+
+  bridge_rig.visit->set_member_muted(ps5, false);
+  ASSERT_TRUE(bridge_rig.wait([&] { return bridge_rig.sent().size() == 6; }));
+  EXPECT_TRUE(bridge_rig.sent()[5].starts_with("01001c01811c00070070abad"));
+  told = mute_frames(bridge_rig.sent());
+  ASSERT_EQ(told.size(), 2U);
+  EXPECT_EQ(told[1].sequence(), 2U);
+  EXPECT_FALSE(told[1].muted());
+  ASSERT_TRUE(bridge_rig.wait([&] { return !bridge_rig.host().muted_by_you; }));
+  const auto unmuted = rig.recorder.peaks_copy().size();
+  for (auto& packet : tone_frames(100, 7, "1", loud, 25))
+    bridge.push(std::move(packet));
+  EXPECT_TRUE(bridge_rig.wait(
+      [&] { return loud_frames(rig.recorder.peaks_copy(), unmuted) > 0; }));
+  bridge_rig.leave();
+}
+
+TEST(PartyVoiceVisit, SendsAnUnacknowledgedMuteAgainWithEachKeepalive) {
+  BridgeRudp bridge_rig;
+  bridge_rig.start();
+  auto& bridge = *bridge_rig.bridge;
+  bridge_rig.visit->set_member_muted(ps5, true);
+  ASSERT_TRUE(bridge_rig.wait([&] { return bridge_rig.sent().size() == 3; }));
+  const auto first = bridge_rig.sent()[2];
+
+  ASSERT_TRUE(bridge_rig.barrier());
+  auto sent = bridge_rig.sent();
+  ASSERT_TRUE(bridge_rig.wait([&] { return bridge_rig.sent().size() == 6; }));
+  sent = bridge_rig.sent();
+  EXPECT_EQ(sent[3], "01000800800800074070abad");
+  EXPECT_EQ(sent[5], first);
+
+  push_binary(bridge, BridgeRudp::rudp, "01000c00800c000724705eacabac012c");
+  ASSERT_TRUE(bridge_rig.barrier());
+  EXPECT_EQ(bridge_rig.sent().size(), 9U);
+  push_binary(bridge, BridgeRudp::rudp, "01000c00800c000724705eacabad012c");
+  ASSERT_TRUE(bridge_rig.barrier());
+  ASSERT_TRUE(bridge_rig.barrier());
+  sent = bridge_rig.sent();
+  EXPECT_EQ(sent.size(), 13U);
+  EXPECT_EQ(mute_frames(sent).size(), 3U);
+  bridge_rig.leave();
+}
+
+TEST(PartyVoiceVisit, TellsAMemberAgainWhoStartsTheExchangeOver) {
+  BridgeRudp bridge_rig;
+  bridge_rig.start();
+  auto& bridge = *bridge_rig.bridge;
+  bridge_rig.visit->set_member_muted(ps5, true);
+  ASSERT_TRUE(bridge_rig.wait([&] { return bridge_rig.sent().size() == 3; }));
+  push_binary(bridge, BridgeRudp::rudp, "01000c00800c000724705eacabad012c");
+  ASSERT_TRUE(bridge_rig.barrier());
+  ASSERT_EQ(mute_frames(bridge_rig.sent()).size(), 1U);
+
+  const auto before = bridge_rig.sent().size();
+  push_binary(bridge, BridgeRudp::rudp,
+              "010014008014000780706f0103010100010036db7ba80582");
+  ASSERT_TRUE(
+      bridge_rig.wait([&] { return bridge_rig.sent().size() == before + 2; }));
+  const auto sent = bridge_rig.sent();
+  EXPECT_EQ(sent[before],
+            "0100160080160007a070abad6f02030101000100abababab0582");
+  const auto told = mute_frames(sent);
+  ASSERT_EQ(told.size(), 2U);
+  EXPECT_TRUE(told[1].muted());
+  EXPECT_EQ(told[1].sequence(), 2U);
+  EXPECT_TRUE(sent[before + 1].starts_with("01001c01811c00070070abad"));
+  bridge_rig.leave();
+}
+
+TEST(PartyVoiceVisit, ShowsAMemberWhoMutedTheUserAndAcknowledgesTheirMessage) {
+  BridgeRudp bridge_rig;
+  bridge_rig.start();
+  auto& bridge = *bridge_rig.bridge;
+  constexpr auto rudp = BridgeRudp::rudp;
+
+  push_binary(bridge, rudp, their_mute(0x5eac, 1, true));
+  ASSERT_TRUE(bridge_rig.wait([&] { return bridge_rig.sent().size() == 3; }));
+  EXPECT_EQ(bridge_rig.sent()[2], "01000c00800c00072470abac5ead0000");
+  ASSERT_TRUE(bridge_rig.wait([&] { return bridge_rig.host().muted_you; }));
+  EXPECT_FALSE(bridge_rig.rig.recorder.last().members[0].muted_you);
+  EXPECT_FALSE(bridge_rig.host().muted_by_you);
+
+  push_binary(bridge, rudp,
+              mute_hex(listed_ps5, own, 0x5ead, 2, false, "party-2"));
+  constexpr libchiaking::psn::party::PartyMember stranger{.account_id = 43,
+                                                          .platform = 5};
+  push_binary(bridge, rudp, mute_hex(stranger, own, 0x5ead, 2, false));
+  constexpr libchiaking::psn::party::PartyMember someone{.account_id = 7,
+                                                         .platform = 100001};
+  push_binary(bridge, rudp, mute_hex(listed_ps5, someone, 0x5ead, 2, false));
+  ASSERT_TRUE(bridge_rig.barrier());
+  EXPECT_TRUE(bridge_rig.host().muted_you);
+
+  push_binary(bridge, rudp, their_mute(0x5eae, 3, false));
+  ASSERT_TRUE(bridge_rig.wait([&] { return !bridge_rig.host().muted_you; }));
+  EXPECT_TRUE(std::ranges::contains(bridge_rig.sent(),
+                                    "01000c00800c00072470abac5eaf0000"));
+
+  push_binary(bridge, rudp, their_mute(0x5eaf, 2, true));
+  push_binary(bridge, rudp, their_mute(0x5eaf, 3, true));
+  ASSERT_TRUE(bridge_rig.barrier());
+  EXPECT_FALSE(bridge_rig.host().muted_you);
+  push_binary(bridge, rudp, their_mute(0x5eb0, 4, true));
+  EXPECT_TRUE(bridge_rig.wait([&] { return bridge_rig.host().muted_you; }));
+  bridge_rig.leave();
+}
+
+TEST(PartyVoiceVisit, KeepsAMutedMemberMutedOnANewDirectLink) {
+  DirectRig direct_rig;
+  direct_rig.start();
+  auto& rig = direct_rig.rig;
+  auto& bridge = *direct_rig.bridge;
+  direct_rig.visit->set_member_muted(ps5, true);
+  ASSERT_TRUE(direct_rig.wait([&] {
+    const auto status = rig.recorder.last();
+    return status.members.size() == 2 && status.members[1].muted_by_you;
+  }));
+  auto* direct = direct_rig.open_direct();
+  ASSERT_NE(direct, nullptr);
+  direct->push(
+      pf::PeerStateChanged{.state = pf::PeerConnectionState::connected});
+  constexpr std::uint16_t stream = 3;
+  push_binary(*direct, stream,
+              "010014008014000780705f74030101000100ad7e43f00582");
+  ASSERT_TRUE(
+      direct_rig.wait([&] { return binary_hex(*direct, stream).size() == 2; }));
+  EXPECT_TRUE(mute_frames(binary_hex(*direct, stream)).empty());
+  push_binary(*direct, stream,
+              "0100160080160007a0705f74abac030101000100ad7e43f00582");
+  ASSERT_TRUE(
+      direct_rig.wait([&] { return binary_hex(*direct, stream).size() == 4; }));
+  EXPECT_EQ(binary_hex(*direct, stream)[2], "01000a00800a00072070abac5f75");
+  const auto told = mute_frames(binary_hex(*direct, stream));
+  ASSERT_EQ(told.size(), 1U);
+  EXPECT_TRUE(told[0].muted());
+  EXPECT_EQ(told[0].member(), listed_ps5);
+
+  for (auto& packet : tone_frames(0, 5, "0", loud, 25))
+    direct->push(std::move(packet));
+  for (auto& packet : tone_frames(0, 7, "1", loud, 25))
+    bridge.push(std::move(packet));
+  direct_rig.pause(std::chrono::milliseconds{600});
+  EXPECT_EQ(loud_frames(rig.recorder.peaks_copy()), 0U);
+
+  direct_rig.visit->set_member_muted(ps5, false);
+  ASSERT_TRUE(
+      direct_rig.wait([&] { return binary_hex(*direct, stream).size() == 5; }));
+  const auto untold = mute_frames(binary_hex(*direct, stream));
+  ASSERT_EQ(untold.size(), 2U);
+  EXPECT_FALSE(untold[1].muted());
+  EXPECT_EQ(untold[1].sequence(), 2U);
+  const auto unmuted = rig.recorder.peaks_copy().size();
+  for (auto& packet : tone_frames(100, 5, "0", loud, 25))
+    direct->push(std::move(packet));
+  EXPECT_TRUE(direct_rig.wait(
+      [&] { return loud_frames(rig.recorder.peaks_copy(), unmuted) > 0; }));
+  direct_rig.leave();
+}
+
+TEST(PartyVoiceVisit, AMutedMicrophoneSendsNothingOnTheBridgeOrDirectly) {
+  DirectRig direct_rig;
+  direct_rig.start();
+  auto& bridge = *direct_rig.bridge;
+  auto* direct = direct_rig.open_direct();
+  ASSERT_NE(direct, nullptr);
+  direct->push(
+      pf::PeerStateChanged{.state = pf::PeerConnectionState::connected});
+  std::array<std::int16_t, VoiceChat::samples_per_frame> quiet{};
+  ASSERT_TRUE(direct_rig.wait([&] {
+    static_cast<void>(direct_rig.visit->send_microphone(quiet));
+    return direct->audio_sent() > 0 && bridge.audio_sent() > 0;
+  }));
+  direct_rig.visit->set_microphone_muted(true);
+  ASSERT_TRUE(direct_rig.wait(
+      [&] { return direct_rig.rig.recorder.last().microphone_muted; }));
+  direct_rig.pause(std::chrono::milliseconds{100});
+  const auto direct_sent = direct->audio_sent();
+  const auto bridge_sent = bridge.audio_sent();
+  for (int block = 0; block < 8; ++block)
+    EXPECT_FALSE(direct_rig.visit->send_microphone(quiet));
+  direct_rig.pause(std::chrono::milliseconds{300});
+  EXPECT_EQ(direct->audio_sent(), direct_sent);
+  EXPECT_EQ(bridge.audio_sent(), bridge_sent);
   direct_rig.leave();
 }
 

@@ -65,6 +65,18 @@ enum class FallbackReason : std::uint8_t {
   /// @brief The connection was lost after it connected, or the member asked
   /// to use the bridge.
   using_bridge,
+  /// @brief The user keeps to the bridge, so their addresses reach no member:
+  /// the member's offer or reconnect request is refused.
+  bridge_only,
+};
+
+/// @brief Whether the user's side may connect to members directly.
+enum class Reach : std::uint8_t {
+  /// @brief Offers and answers direct connections.
+  direct,
+  /// @brief Keeps to the bridge: never offers or answers, and refuses each
+  /// offer and reconnect request with FallbackReason::bridge_only.
+  bridge_only,
 };
 
 /// @brief How long the direct path waits at each step.
@@ -237,6 +249,8 @@ using Effect =
 struct Context {
   /// @brief How long each step may take.
   Timings timings;
+  /// @brief Whether the user may connect directly; fixed for the path's life.
+  Reach reach{Reach::direct};
   /// @brief When the member was first seen without a path.
   std::chrono::microseconds first_seen{};
   /// @brief The attempt count both sides repeat in topology messages: the
@@ -284,7 +298,10 @@ struct Context {
 /// connection and is answered in kind. A channel closing reads the party;
 /// the member departing closes the connection with no fallback. A path
 /// whose member was heard directly resends the bridge exchange whenever
-/// that changes.
+/// that changes. At Reach::bridge_only the path never leaves untried or
+/// bridged: it never offers, and refuses the member's offer, and a fresh
+/// reconnect request after adopting its count, with
+/// FallbackReason::bridge_only, moving the count on as any fallback does.
 struct Fsm {
   /// @brief Builds the transition table.
   ///
@@ -293,8 +310,16 @@ struct Fsm {
     using namespace sml;
 
     const auto offer_due = [](const Tick& event, const Context& context) {
-      return event.may_offer &&
+      return context.reach == Reach::direct && event.may_offer &&
              event.now - context.first_seen > context.timings.offer_wait;
+    };
+    const auto bridge_only = [](const Context& context) {
+      return context.reach == Reach::bridge_only;
+    };
+    const auto fresh_for_bridge_only = [](const ReconnectAsked& event,
+                                          const Context& context) {
+      return context.reach == Reach::bridge_only &&
+             event.retry_count >= context.retry_count;
     };
     const auto connect_overdue = [](const Tick& event, const Context& context) {
       return event.now - context.started > context.timings.connect;
@@ -376,6 +401,12 @@ struct Fsm {
 
     const auto not_connected = fall_back(FallbackReason::not_connected);
     const auto using_bridge = fall_back(FallbackReason::using_bridge);
+    const auto refuse = fall_back(FallbackReason::bridge_only);
+    const auto refuse_reconnect = [refuse](const ReconnectAsked& event,
+                                           Context& context) {
+      context.retry_count = event.retry_count;
+      refuse(context);
+    };
     const auto unopened = [](Context& context) { ++context.attempt_id; };
     const auto unanswerable = [not_connected](Context& context) {
       ++context.attempt_id;
@@ -430,12 +461,16 @@ struct Fsm {
         *state<UntriedState> + event<Tick>[offer_due] / offer =
             state<OfferedState>,
         state<UntriedState> + event<Tick> / absorb,
+        state<UntriedState> + event<ReconnectAsked>[fresh_for_bridge_only] /
+                                  refuse_reconnect = state<BridgedState>,
         state<UntriedState> + event<ReconnectAsked>[fresh] / adopt_and_offer =
             state<OfferedState>,
         state<UntriedState> + event<ReconnectAsked> / stale,
         state<UntriedState> + event<FallbackAsked>[fresh] / answer_fallback =
             state<BridgedState>,
         state<UntriedState> + event<FallbackAsked> / stale,
+        state<UntriedState> + event<OfferArrived>[bridge_only] / refuse =
+            state<BridgedState>,
         state<UntriedState> + event<OfferArrived> / answer =
             state<ConnectingState>,
         state<UntriedState> + event<Departed> / absorb,
@@ -610,11 +645,14 @@ struct Fsm {
             state<BridgedState>,
 
         state<BridgedState> + event<Tick> / absorb,
+        state<BridgedState> +
+            event<ReconnectAsked>[fresh_for_bridge_only] / refuse_reconnect,
         state<BridgedState> + event<ReconnectAsked>[fresh] / adopt_and_offer =
             state<OfferedState>,
         state<BridgedState> + event<ReconnectAsked> / stale,
         state<BridgedState> + event<FallbackAsked>[fresh] / answer_fallback,
         state<BridgedState> + event<FallbackAsked> / stale,
+        state<BridgedState> + event<OfferArrived>[bridge_only] / refuse,
         state<BridgedState> + event<OfferArrived> / answer =
             state<ConnectingState>,
         state<BridgedState> + event<AnswerArrived>[offering] / stale,
@@ -640,8 +678,10 @@ class DirectLink {
   ///
   /// @param timings How long each step may take.
   /// @param first_seen When the member was first seen without a path.
-  DirectLink(Timings timings, std::chrono::microseconds first_seen)
-      : context_{.timings = timings, .first_seen = first_seen},
+  /// @param reach Whether the user may connect directly.
+  DirectLink(Timings timings, std::chrono::microseconds first_seen,
+             Reach reach = Reach::direct)
+      : context_{.timings = timings, .reach = reach, .first_seen = first_seen},
         machine_(context_) {}
   /// @brief Not copyable: the machine holds the context's address.
   DirectLink(const DirectLink&) = delete;

@@ -40,6 +40,14 @@ enum class ChannelFrameType : std::uint16_t {
   keepalive = 0x4070,
   /// @brief Answers a keepalive: the sender's counter, then the keepalive's.
   keepalive_ack = 0x6070,
+  /// @brief Carries a message between the members: the sender's next
+  /// counter, then the message. Each one moves the sender's counter on by
+  /// one.
+  data = 0x0070,
+  /// @brief Acknowledges a data frame: the sender's counter, the data
+  /// frame's counter plus one, then how long the sender held the
+  /// acknowledgement, in milliseconds, big-endian 16-bit.
+  data_ack = 0x2470,
 };
 
 /// @brief The 4 bytes a member names its side of an exchange with, chosen at
@@ -116,6 +124,26 @@ class ChannelFrameCodec {
   /// @return The packet.
   [[nodiscard]] static auto keepalive_ack(std::uint16_t counter,
                                           std::uint16_t acknowledged)
+      -> std::vector<std::byte>;
+  /// @brief Writes a data frame.
+  ///
+  /// @param counter The counter to send: this side's counter plus one and
+  ///     the data frames it sent before.
+  /// @param message The message the frame carries.
+  /// @return The packet.
+  [[nodiscard]] static auto data(std::uint16_t counter,
+                                 std::span<const std::byte> message)
+      -> std::vector<std::byte>;
+  /// @brief Writes the acknowledgement of a data frame.
+  ///
+  /// @param counter The counter to send, as in a keepalive.
+  /// @param acknowledged The data frame's counter plus one.
+  /// @param held_for How long the acknowledgement waited after the data frame
+  ///     arrived, in milliseconds.
+  /// @return The packet.
+  [[nodiscard]] static auto data_ack(std::uint16_t counter,
+                                     std::uint16_t acknowledged,
+                                     std::uint16_t held_for)
       -> std::vector<std::byte>;
 
  private:

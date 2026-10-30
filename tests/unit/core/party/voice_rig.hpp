@@ -611,6 +611,7 @@ struct Rig {
   libchiaking::party::direct_link::Timings timings{.offer_wait =
                                                        std::chrono::hours{1}};
   std::chrono::milliseconds push_wait{std::chrono::seconds{30}};
+  libchiaking::party::VoiceChatOptions options{};
 
   auto ports() -> VoiceChat::Core::Ports {
     return VoiceChat::Core::Ports{.user = *user,
@@ -622,7 +623,8 @@ struct Rig {
                                   .random = signed_in.random,
                                   .log = nullptr,
                                   .direct_timings = timings,
-                                  .push_wait = push_wait};
+                                  .push_wait = push_wait,
+                                  .options = options};
   }
 
   void enable_push() {

@@ -56,22 +56,26 @@ VoiceChat::Core::~Core() {
   ready_.notify_all();
   if (visit_thread_.joinable()) static_cast<void>(visit_thread_.join());
   stop_audio();
-  if (push_thread_.joinable()) static_cast<void>(push_thread_.join());
+  push_.reset();
 }
 
 auto VoiceChat::Core::start() -> bool {
   std::array<std::byte, party_wire::Signalling::peer_id_bytes> random_id{};
   if (!random(random_id)) return false;
   own_.emplace(party_wire::Signalling::peer_id(random_id));
+  auto subscribed =
+      users::PushChannel::subscribe(ports_.user, ports_.websocket, *this);
+  if (!subscribed) {
+    note("push channel refused, error " +
+         std::to_string(static_cast<int>(subscribed.error())));
+    return false;
+  }
+  push_.emplace(std::move(subscribed).value());
   auto visit = platform::Thread::start(ports_.threading, "party voice",
                                        platform::ThreadRole::unspecified,
                                        [this] { run(); });
   if (!visit) return false;
   visit_thread_ = std::move(visit).value();
-  auto push = platform::Thread::start(ports_.threading, "party push",
-                                      platform::ThreadRole::unspecified,
-                                      [this] { listen(); });
-  if (push) push_thread_ = std::move(push).value();
   return true;
 }
 
@@ -191,54 +195,42 @@ void VoiceChat::Core::run() {
   ready_.notify_all();
 }
 
-void VoiceChat::Core::listen() {
-  while (!stop_.stop_requested()) {
-    {
-      platform::Lock lock{mutex_};
-      if (finished_) return;
-    }
-    net::http::Client client{ports_.http, ports_.clock, stop_.token(),
-                             ports_.log};
-    auto server = users::PartyCalls{ports_.user}.push_server(client);
-    std::unique_ptr<platform::WebSocketConnection> connection;
-    if (server) {
-      auto channel = psn::rest::PushChannelRequest::create(
-          server->token, server->fqdn, psn::rest::PushApp::mobile);
-      if (channel) {
-        auto connected =
-            ports_.websocket.connect(channel->request(), stop_.token());
-        if (connected) connection = std::move(connected.value());
-      }
-    }
-    {
-      platform::Lock lock{mutex_};
-      push_ready_ = true;
-    }
-    ready_.notify_all();
-    if (connection) {
-      while (!stop_.stop_requested()) {
-        auto message = connection->receive(stop_.token());
-        if (!message) break;
-        auto push = psn::rest::Notification::parse(message->payload.bytes());
-        const auto type = push.type();
-        if (type != psn::rest::NotificationType::party_changed &&
-            type != psn::rest::NotificationType::party_message_created &&
-            type != psn::rest::NotificationType::party_deleted)
-          continue;
-        {
-          platform::Lock lock{mutex_};
-          if (party_id_.empty() || !push.belongs_to_session(party_id_, true))
-            continue;
-          commands_.emplace_back(PushCommand{std::move(push)});
-        }
-        ready_.notify_all();
-      }
-      static_cast<void>(connection->close());
-    }
+void VoiceChat::Core::on_push(const psn::rest::Notification& push) {
+  const auto type = push.type();
+  if (type != psn::rest::NotificationType::party_changed &&
+      type != psn::rest::NotificationType::party_message_created &&
+      type != psn::rest::NotificationType::party_deleted)
+    return;
+  {
     platform::Lock lock{mutex_};
-    static_cast<void>(ready_.wait_for(lock, push_retry, stop_.token(),
-                                      [this] { return finished_; }));
+    if (finished_ || party_id_.empty() ||
+        !push.belongs_to_session(party_id_, true))
+      return;
+    commands_.emplace_back(PushCommand{push.clone()});
   }
+  ready_.notify_all();
+}
+
+void VoiceChat::Core::on_news(const users::PushChannel::News& news) {
+  using Kind = users::PushChannel::News::Kind;
+  switch (news.kind) {
+    case Kind::dropped:
+      note("push connection dropped");
+      return;
+    case Kind::open_failed:
+      return;
+    case Kind::opened:
+    case Kind::reopened:
+      break;
+  }
+  {
+    platform::Lock lock{mutex_};
+    const auto before = std::exchange(push_state_, PushWait::open);
+    if (!finished_ &&
+        (news.kind == Kind::reopened || before == PushWait::gave_up))
+      commands_.emplace_back(CatchUpCommand{});
+  }
+  ready_.notify_all();
 }
 
 template <class Event>
@@ -279,6 +271,8 @@ void VoiceChat::Core::drive() {
             start_audio();
           else if constexpr (std::is_same_v<Step, lifecycle::SyncMembers>)
             sync_members();
+          else if constexpr (std::is_same_v<Step, lifecycle::Rejoin>)
+            rejoin_party();
           else if constexpr (std::is_same_v<Step, lifecycle::Cleanup>)
             clean_up();
           else {
@@ -292,12 +286,18 @@ void VoiceChat::Core::drive() {
 }
 
 auto VoiceChat::Core::push_context() -> std::optional<std::string> {
+  bool without_push = false;
   {
     platform::Lock lock{mutex_};
-    static_cast<void>(ready_.wait_for(lock, push_wait, stop_.token(), [this] {
-      return push_ready_ || asked_to_end();
-    }));
+    static_cast<void>(ready_.wait_for(
+        lock, ports_.push_wait, stop_.token(),
+        [this] { return push_state_ != PushWait::waiting || asked_to_end(); }));
+    if (push_state_ == PushWait::waiting && !asked_to_end()) {
+      push_state_ = PushWait::gave_up;
+      without_push = true;
+    }
   }
+  if (without_push) note("going ahead without the push connection");
   std::array<std::byte, 16> random_context{};
   if (!random(random_context)) return std::nullopt;
   return std::string{text::Uuid::version4(random_context).view()};
@@ -391,15 +391,21 @@ void VoiceChat::Core::read_party() {
                            ports_.log};
   auto read =
       users::PartyCalls{ports_.user}.party_read(client, party_id_, language_);
+  const bool live = lifecycle_.state() == lifecycle::Step::live;
   if (!read) {
-    note("party unreadable, HTTP " + std::to_string(read.error().http_status));
+    const auto http_status = read.error().http_status;
+    note("party unreadable, HTTP " + std::to_string(http_status));
     if (lifecycle_.state() == lifecycle::Step::reading)
       fail(lifecycle::Error::party_unreadable);
+    else if (live && (http_status == 403 || http_status == 404))
+      feed(lifecycle::Removed{attempt});
     return;
   }
+  bool listed_me = false;
   std::map<std::uint64_t, Member> members;
   for (const auto& listed : read->members) {
     if (listed.member == me_) {
+      listed_me = true;
       own_->listed_as(listed.device_unique_id);
       continue;
     }
@@ -424,6 +430,11 @@ void VoiceChat::Core::read_party() {
     if (const auto path = directs_.find(account);
         path != directs_.end() && path->second.connection)
       feed_direct(path->second, direct_link::Departed{});
+  if (live && !listed_me) {
+    note("the party no longer lists us");
+    feed(lifecycle::Removed{attempt});
+    return;
+  }
   if (!bridge_ && read->bridge)
     bridge_ =
         psn::rest::CreatedBridge{.bridge_id = read->bridge->bridge_id,
@@ -431,6 +442,91 @@ void VoiceChat::Core::read_party() {
   if (!presence_published_) publish_presence();
   if (lifecycle_.state() == lifecycle::Step::reading)
     feed(lifecycle::PartyRead{attempt, bridge_.has_value()});
+}
+
+void VoiceChat::Core::rejoin_party() {
+  note("joining the party again");
+  joined_ = false;
+  const auto context = push_context();
+  if (!context) {
+    fail(lifecycle::Error::removed);
+    return;
+  }
+  auto body = data_;
+  body.bridge_seat.reset();
+  const auto encoded = body.encoded();
+  net::http::Client client{ports_.http, ports_.clock, stop_.token(),
+                           ports_.log};
+  users::PartyCalls calls{ports_.user};
+  auto joined = calls.party_join(client, party_id_, *context,
+                                 encoded.value_or(""), language_);
+  if (!joined) {
+    note("joining again refused, HTTP " +
+         std::to_string(joined.error().http_status));
+    fail(lifecycle::Error::removed);
+    return;
+  }
+  joined_ = true;
+  publish_presence();
+  auto read = calls.party_read(client, party_id_, language_);
+  if (!read) {
+    note("party unreadable after joining again, HTTP " +
+         std::to_string(read.error().http_status));
+    fail(lifecycle::Error::removed);
+    return;
+  }
+  const bool seated = connection_ && seat_ && bridge_ && read->bridge &&
+                      read->bridge->bridge_id == bridge_->bridge_id;
+  if (seated) {
+    if (!publish_member_data()) {
+      fail(lifecycle::Error::removed);
+      return;
+    }
+    note("joined the party again");
+    feed(lifecycle::Rejoined{attempt, true});
+    return;
+  }
+  note("joined the party again, taking a new seat");
+  forget_bridge();
+  feed(lifecycle::Rejoined{attempt, false});
+}
+
+void VoiceChat::Core::forget_bridge() {
+  {
+    platform::Lock lock{mutex_};
+    audio_live_ = false;
+    microphone_.clear();
+  }
+  stop_audio();
+  if (connection_) connection_->close();
+  connection_.reset();
+  net::http::Client client{ports_.http, ports_.clock, stop_.token(),
+                           ports_.log};
+  if (seat_ && bridge_ && base_url_)
+    static_cast<void>(users::PartyCalls{ports_.user}.bridge_leave_seat(
+        client, *base_url_, *bridge_, seat_->peer_id));
+  {
+    platform::Lock lock{audio_mutex_};
+    audio_stopping_ = false;
+    sending_line_.reset();
+    line_seats_.clear();
+  }
+  std::erase_if(voices_,
+                [](const auto& entry) { return entry.first.first == 0; });
+  seat_.reset();
+  bridge_.reset();
+  data_.bridge_seat.reset();
+  answered_ = false;
+  bridge_candidates_.clear();
+  bridge_stream_.reset();
+  configuring_.clear();
+  greetings_.clear();
+  opened_towards_.clear();
+  member_streams_.clear();
+  departed_seats_.clear();
+  rudp_.clear();
+  rudp_streams_.clear();
+  for (auto& [account, member] : members_) member.told = false;
 }
 
 void VoiceChat::Core::publish_presence() {
@@ -815,6 +911,11 @@ void VoiceChat::Core::handle(Command command) {
     data_.microphone_muted = mute->muted;
     if (joined_) static_cast<void>(publish_member_data());
     refresh_status();
+    return;
+  }
+  if (std::holds_alternative<CatchUpCommand>(command)) {
+    note("push connection opened again, reading the party");
+    feed(lifecycle::MembersChanged{attempt});
     return;
   }
   const auto& push = std::get<PushCommand>(command).notification;
@@ -1381,6 +1482,7 @@ void VoiceChat::Core::refresh_status() {
       next.stage = VoiceChatStage::connecting;
       break;
     case lifecycle::Step::live:
+    case lifecycle::Step::rejoining:
       next.stage = VoiceChatStage::live;
       break;
     case lifecycle::Step::leaving:
@@ -1419,6 +1521,9 @@ void VoiceChat::Core::refresh_status() {
         break;
       case lifecycle::Error::party_ended:
         next.problem = VoiceChatProblem::party_ended;
+        break;
+      case lifecycle::Error::removed:
+        next.problem = VoiceChatProblem::removed;
         break;
       case lifecycle::Error::cleanup_failure:
         next.problem = VoiceChatProblem::leave_incomplete;

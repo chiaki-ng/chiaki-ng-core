@@ -1,6 +1,5 @@
 #include "src/core/users/ports/console_calls.hpp"
 
-#include "src/core/psn/rest/push/push.hpp"
 #include "src/core/users/ports/authorised_request.hpp"
 
 #include <utility>
@@ -71,18 +70,6 @@ auto ConsoleCalls::set_notification_state(
       });
   if (!changed) return unexpected(changed.error());
   return {};
-}
-
-auto ConsoleCalls::push_server(net::http::Client& http)
-    -> Expected<PushServer, Unanswered> {
-  std::optional<psn::auth::BearerToken> used;
-  auto fqdn = request().asked_of_console_directory<std::string>(
-      http, [&](psn::auth::BearerToken token) {
-        used.emplace(token.clone());
-        return psn::rest::Push{http, std::move(token)}.server_address();
-      });
-  if (!fqdn) return unexpected(fqdn.error());
-  return PushServer{std::move(*used), std::move(fqdn.value())};
 }
 
 auto ConsoleCalls::profile(net::http::Client& http, AccountId account)

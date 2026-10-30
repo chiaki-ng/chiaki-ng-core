@@ -47,15 +47,6 @@ class ConsoleCalls {
   /// @param user The user; must outlive this object.
   explicit ConsoleCalls(PsUser& user) noexcept;
 
-  /// @brief Where the user's push channel connects as a mobile client, and the
-  /// app token it opens with.
-  struct PushServer {
-    /// @brief The app token.
-    psn::auth::BearerToken token;
-    /// @brief The push server's host name.
-    std::string fqdn;
-  };
-
   /// @brief Reads one page of the consoles registered to the account, signed
   /// with the Remote Play token.
   ///
@@ -153,20 +144,6 @@ class ConsoleCalls {
       net::http::Client& http, std::span<const std::string> notification_ids,
       std::string_view state) -> Expected<void, Unanswered>;
 
-  /// @brief Finds the PSN push server for the user's push channel opened as
-  /// a mobile client, with the app token that opens it.
-  ///
-  /// Renews the app token as installed_titles() does.
-  ///
-  /// @param http The client the request is sent through; its stop token
-  ///     cancels it.
-  /// @return The token and the server's host name.
-  /// @retval Unanswered::Reason::signed_out The user is off PSN.
-  /// @retval Unanswered::Reason::store_access_lapsed PS refused the app
-  ///     token after renewal.
-  /// @retval Unanswered::Reason Any failure of the renewal or the request.
-  [[nodiscard]] auto push_server(net::http::Client& http)
-      -> Expected<PushServer, Unanswered>;
 
   /// @brief Reads another account's profile, such as the online id of a
   /// friend who sent an invitation, signed with the app token.

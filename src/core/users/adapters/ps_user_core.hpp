@@ -40,6 +40,7 @@ namespace libchiaking::users {
 
 class CloudRelaunch;
 class CloudStreamingCache;
+class PushChannel;
 
 /// @brief One concurrency::SharedFlight per kind of question the users ports
 /// ask PSN on a user's behalf.
@@ -287,6 +288,11 @@ class PsUser::Core {
   auto cloud_relaunch() const noexcept -> CloudRelaunch& {
     return *cloud_relaunch_;
   }
+  /// @brief The user's one PSN push channel, shared by everyone listening
+  /// for the user.
+  ///
+  /// @return The channel, which lives as long as the user.
+  auto push_channel() const noexcept -> PushChannel& { return *push_channel_; }
   /// @brief The device id the user signs in and streams as. Only for a PSN
   /// user: calling it for a home user is undefined.
   ///
@@ -718,6 +724,9 @@ class PsUser::Core {
   std::atomic<bool> signed_out_{};
   /// @brief Whether the store holds the current state.
   std::atomic<bool> saved_{};
+  /// @brief The user's push channel; never null. Last, so its thread stops
+  /// before anything else of the user goes.
+  std::unique_ptr<PushChannel> push_channel_;
 };
 
 }  // namespace libchiaking::users

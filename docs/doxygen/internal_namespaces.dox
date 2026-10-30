@@ -5,6 +5,9 @@
 /// @namespace libchiaking::users::qr_sign_in_lifecycle
 /// @brief The state machine of a sign-in by an approved QR code.
 
+/// @namespace libchiaking::users::push_channel
+/// @brief The state machine of an account's shared PSN push channel.
+
 /// @namespace libchiaking::catalog::cache
 /// @brief The catalog's records on disk and the answers it holds in memory between requests.
 

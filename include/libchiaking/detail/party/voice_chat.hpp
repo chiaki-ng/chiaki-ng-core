@@ -60,6 +60,9 @@ enum class VoiceChatProblem : std::uint8_t {
   timeout,
   /// @brief The party ended.
   party_ended,
+  /// @brief PSN stopped listing the user in the party, and joining it
+  /// again was refused or kept being undone.
+  removed,
   /// @brief Leaving did not complete; PSN may list the user in the party
   /// for a while.
   leave_incomplete,
@@ -196,7 +199,8 @@ enum class VoiceJoinRefusal : std::uint8_t {
   /// @brief The party id is empty or malformed. Only PartyVoice::join gives
   /// this.
   invalid_party,
-  /// @brief The visit's thread could not be started.
+  /// @brief The visit's thread could not be started, or the account's push
+  /// channel could not take the visit.
   internal,
 };
 
@@ -219,7 +223,11 @@ class PartyVoice {
   /// @brief Starts a visit to a party's voice chat.
   ///
   /// The user joins the party as a member, so the other members see them
-  /// in it. Returns at once; the listener reports progress.
+  /// in it. The visit listens on the account's one PSN push channel, shared
+  /// with the alerts watch (KnownConsoles::watch_alerts) and any other
+  /// visit, and joins only once that channel is open or its attempt failed;
+  /// a channel already open is used as it is. Returns at once; the listener
+  /// reports progress.
   ///
   /// @param user The signed-in user; must outlive the visit.
   /// @param party_id The party's session id, such as from a party

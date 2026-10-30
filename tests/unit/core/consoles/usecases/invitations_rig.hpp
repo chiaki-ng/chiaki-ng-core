@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <deque>
@@ -66,6 +67,7 @@ class PushServer final : public libchiaking::platform::WebSocketProvider {
       -> libchiaking::Expected<
           std::unique_ptr<libchiaking::platform::WebSocketConnection>,
           libchiaking::platform::WebSocketError> override {
+    ++connects;
     url = std::string{request.url.view()};
     for (const auto& header : request.headers)
       headers.emplace_back(header.name, std::string{header.value.view()});
@@ -81,6 +83,7 @@ class PushServer final : public libchiaking::platform::WebSocketProvider {
   std::vector<std::string> bodies;
   std::string url;
   std::vector<std::pair<std::string, std::string>> headers;
+  std::atomic<int> connects{};
 };
 
 class Arrivals final : public libchiaking::consoles::AlertWatcher {

@@ -1,9 +1,7 @@
 #include "src/core/users/ports/party_calls.hpp"
 
-#include "src/core/psn/rest/push/push.hpp"
 #include "src/core/users/ports/authorised_request.hpp"
 
-#include <optional>
 #include <utility>
 
 namespace libchiaking::users {
@@ -12,18 +10,6 @@ PartyCalls::PartyCalls(PsUser& user) noexcept : user_(PsUser::Core::of(user)) {}
 
 auto PartyCalls::request() const noexcept -> AuthorisedRequest {
   return AuthorisedRequest{user_};
-}
-
-auto PartyCalls::push_server(net::http::Client& http)
-    -> Expected<PushServer, Unanswered> {
-  std::optional<psn::auth::BearerToken> used;
-  auto fqdn = request().asked_of_console_directory<std::string>(
-      http, [&](psn::auth::BearerToken token) {
-        used.emplace(token.clone());
-        return psn::rest::Push{http, std::move(token)}.server_address();
-      });
-  if (!fqdn) return unexpected(fqdn.error());
-  return PushServer{std::move(*used), std::move(fqdn.value())};
 }
 
 auto PartyCalls::party_join(net::http::Client& http, std::string_view party_id,

@@ -263,6 +263,7 @@ belongs in `adapters/`.
 | Moving control onto RUDP | `src/core/net/protocol/remote_play/rudp_switch.hpp` |
 | The RUDP handshake | `src/core/net/transport/rudp/rudp_handshake_lifecycle.hpp` |
 | The RUDP handshake on a party member's data channel | `src/core/net/transport/rudp/channel_handshake.hpp` |
+| An account's shared PSN push channel | `src/core/users/model/push_channel_lifecycle.hpp` |
 | A visit to a party's voice chat | `src/core/party/model/voice_lifecycle.hpp` |
 | The direct path to one party member | `src/core/party/model/direct_link.hpp` |
 | A party member's greeting channel | `src/core/party/model/member_greeting.hpp` |

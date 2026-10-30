@@ -2,7 +2,9 @@
 
 #include "libchiaking/platform/runtime/time_units.hpp"
 #include "src/core/psn/graphql/authenticated/client.hpp"
+#include "src/core/psn/rest/push/push.hpp"
 
+#include <optional>
 #include <string>
 
 namespace libchiaking::users {
@@ -192,6 +194,18 @@ auto AuthorisedRequest::tier_of_sku(std::string_view sku) noexcept
   if (sku.find("PLUS2T") != std::string_view::npos) return Tier::extra;
   if (sku.find("PLUS1T") != std::string_view::npos) return Tier::essential;
   return std::nullopt;
+}
+
+auto AuthorisedRequest::push_server(net::http::Client& http)
+    -> Expected<PushServer, Unanswered> {
+  std::optional<psn::auth::BearerToken> used;
+  auto fqdn = asked_of_console_directory<std::string>(
+      http, [&](psn::auth::BearerToken token) {
+        used.emplace(token.clone());
+        return psn::rest::Push{http, std::move(token)}.server_address();
+      });
+  if (!fqdn) return unexpected(fqdn.error());
+  return PushServer{std::move(*used), std::move(fqdn.value())};
 }
 
 auto AuthorisedRequest::played_titles(net::http::Client& http,

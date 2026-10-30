@@ -9,6 +9,7 @@
 #include "src/core/users/adapters/cloud_streaming_cache.hpp"
 #include "src/core/users/adapters/membership_cache.hpp"
 #include "src/core/users/adapters/ps_user_core.hpp"
+#include "src/core/users/adapters/push_channel.hpp"
 #include "src/core/users/cloud_relaunch.hpp"
 #include "src/core/users/ports/membership_calls.hpp"
 #include "src/core/utils/json/json.hpp"
@@ -43,7 +44,10 @@ PsUser::Core::Core(const Providers& providers, AccountId account,
                                                       providers.clock)),
       mutex_(providers.threading),
       profile_flight_(providers.threading),
-      renewal_(providers.threading) {}
+      renewal_(providers.threading),
+      push_channel_(
+          std::make_unique<PushChannel>(providers.http, providers.threading,
+                                        providers.clock, providers.log)) {}
 
 PsUser::Core::Core(const Providers& providers, AccountId account,
                    std::string name)
@@ -68,7 +72,10 @@ PsUser::Core::Core(const Providers& providers, AccountId account,
                                                       providers.clock)),
       mutex_(providers.threading),
       profile_flight_(providers.threading),
-      renewal_(providers.threading) {}
+      renewal_(providers.threading),
+      push_channel_(
+          std::make_unique<PushChannel>(providers.http, providers.threading,
+                                        providers.clock, providers.log)) {}
 
 PsUser::Core::~Core() = default;
 

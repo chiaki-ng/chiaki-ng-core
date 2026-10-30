@@ -207,6 +207,12 @@ auto Notification::parse(std::span<const std::byte> payload) -> Notification {
   return Notification{std::move(body), std::move(canonical)};
 }
 
+auto Notification::clone() const -> Notification {
+  if (!canonical_)
+    return Notification{body_.clone(), unexpected(canonical_.error())};
+  return Notification{body_.clone(), canonical_->clone()};
+}
+
 auto Notification::data_type() const -> std::string {
   if (!canonical_) return {};
   const auto envelope =

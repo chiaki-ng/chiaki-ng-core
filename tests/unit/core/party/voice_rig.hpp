@@ -5,6 +5,7 @@
 #include "src/core/psn/party/division.hpp"
 #include "src/core/psn/party/session_message.hpp"
 #include "src/core/psn/rest/session_manager/party_sessions.hpp"
+#include "src/core/users/adapters/push_channel.hpp"
 #include "src/core/utils/text/base64.hpp"
 #include "tests/support/enum_printing.hpp"
 #include "tests/support/psn/fakes.hpp"
@@ -63,6 +64,12 @@ class LockedHttp final : public pf::HttpProvider {
     return inner_.count(fragment);
   }
 
+  template <class Change>
+  void locked(Change change) {
+    pf::Lock lock{mutex_};
+    change(inner_);
+  }
+
   auto requests_to(std::string_view url) -> int {
     pf::Lock lock{mutex_};
     return inner_.requests_to(url);
@@ -107,26 +114,35 @@ class PushInbox {
 
   void push(std::string text) {
     pf::Lock lock{mutex_};
-    messages_.push_back(std::move(text));
+    messages_.emplace_back(std::move(text));
     ready_.notify_all();
   }
 
-  auto take(const pf::StopToken& stop) -> std::optional<std::string> {
+  void drop() {
+    pf::Lock lock{mutex_};
+    messages_.emplace_back(std::nullopt);
+    ready_.notify_all();
+  }
+
+  auto take(const pf::StopToken& stop)
+      -> libchiaking::Expected<std::string, pf::WebSocketError> {
     pf::Lock lock{mutex_};
     while (messages_.empty() && !stop.stop_requested())
       static_cast<void>(ready_.wait_for(lock, std::chrono::milliseconds{20},
                                         stop,
                                         [this] { return !messages_.empty(); }));
-    if (messages_.empty()) return std::nullopt;
+    if (messages_.empty())
+      return libchiaking::unexpected(pf::WebSocketError::cancelled);
     auto text = std::move(messages_.front());
     messages_.pop_front();
-    return text;
+    if (!text) return libchiaking::unexpected(pf::WebSocketError::disconnected);
+    return std::move(*text);
   }
 
  private:
   pf::Mutex mutex_;
   pf::ConditionVariable ready_;
-  std::deque<std::string> messages_;
+  std::deque<std::optional<std::string>> messages_;
 };
 
 class PushLine final : public pf::WebSocketConnection {
@@ -137,7 +153,7 @@ class PushLine final : public pf::WebSocketConnection {
       -> libchiaking::Expected<pf::WebSocketMessage,
                                pf::WebSocketError> override {
     auto text = inbox_.take(stop);
-    if (!text) return libchiaking::unexpected(pf::WebSocketError::cancelled);
+    if (!text) return libchiaking::unexpected(text.error());
     pf::WebSocketMessage message{};
     message.payload.assign(*text);
     return message;
@@ -158,13 +174,15 @@ class FakePush final : public pf::WebSocketProvider {
   auto connect(const pf::WebSocketRequest&, const pf::StopToken&)
       -> libchiaking::Expected<std::unique_ptr<pf::WebSocketConnection>,
                                pf::WebSocketError> override {
+    ++connects;
     if (!enabled)
       return libchiaking::unexpected(pf::WebSocketError::unsupported);
     return std::unique_ptr<pf::WebSocketConnection>{
         std::make_unique<PushLine>(inbox_)};
   }
 
-  bool enabled{};
+  std::atomic<bool> enabled{};
+  std::atomic<int> connects{};
 
  private:
   PushInbox& inbox_;
@@ -278,8 +296,7 @@ class FakeConnection final : public pf::PeerConnection {
     return {};
   }
 
-  auto next_event(const pf::StopToken& stop,
-                  std::chrono::milliseconds timeout)
+  auto next_event(const pf::StopToken& stop, std::chrono::milliseconds timeout)
       -> libchiaking::Expected<std::optional<pf::PeerEvent>,
                                pf::PeerConnectionError> override {
     pf::Lock lock{mutex_};
@@ -576,11 +593,16 @@ struct Rig {
             static_cast<std::int64_t>(signed_in.wall.now_microseconds())}} +
             std::chrono::hours{24},
         account);
+    libchiaking::users::PushChannel::of(*user).use_timings(
+        {.first_pause = std::chrono::milliseconds{20},
+         .longest_pause = std::chrono::milliseconds{80},
+         .steady_after = std::chrono::seconds{60}});
+    enable_push();
   }
 
   test_support::psn::FakeHttp fake;
-  test_support::users::SignedIn signed_in{fake};
-  LockedHttp http{fake, signed_in.threading};
+  LockedHttp http{fake, test_support::process_threading()};
+  test_support::users::SignedIn signed_in{http};
   PushInbox inbox{signed_in.threading, signed_in.steady};
   FakePush push{inbox};
   FakePeers peers{signed_in.threading, signed_in.steady};
@@ -588,6 +610,7 @@ struct Rig {
   std::shared_ptr<libchiaking::users::PsUser> user;
   libchiaking::party::direct_link::Timings timings{.offer_wait =
                                                        std::chrono::hours{1}};
+  std::chrono::milliseconds push_wait{std::chrono::seconds{30}};
 
   auto ports() -> VoiceChat::Core::Ports {
     return VoiceChat::Core::Ports{.user = *user,
@@ -598,15 +621,16 @@ struct Rig {
                                   .clock = signed_in.steady,
                                   .random = signed_in.random,
                                   .log = nullptr,
-                                  .direct_timings = timings};
+                                  .direct_timings = timings,
+                                  .push_wait = push_wait};
   }
 
   void enable_push() {
-    fake.on("GET",
-            "https://mobile-pushcl.np.communication.playstation.net/np/"
-            "serveraddr?version=2.1&fields=keepAliveStatus&"
-            "keepAliveStatusType=3",
-            {Reply{200, R"({"fqdn":"push.example.net"})"}});
+    answer("GET",
+           "https://mobile-pushcl.np.communication.playstation.net/np/"
+           "serveraddr?version=2.1&fields=keepAliveStatus&"
+           "keepAliveStatusType=3",
+           {Reply{200, R"({"fqdn":"push.example.net"})"}});
     push.enabled = true;
   }
 
@@ -627,22 +651,24 @@ struct Rig {
 
   void answer(std::string_view method, const std::string& url,
               std::vector<Reply> replies) {
-    for (auto& rule : fake.rules)
-      if (rule.method == method && rule.url == url) {
-        rule.replies = {replies.begin(), replies.end()};
-        return;
-      }
-    fake.on(std::string{method}, url, std::move(replies));
+    http.locked([&](test_support::psn::FakeHttp& inner) {
+      for (auto& rule : inner.rules)
+        if (rule.method == method && rule.url == url) {
+          rule.replies = {replies.begin(), replies.end()};
+          return;
+        }
+      inner.on(std::string{method}, url, std::move(replies));
+    });
   }
 
   void enable_push_with(std::function<void()> during) {
     Reply server{200, R"({"fqdn":"push.example.net"})"};
     server.during = std::move(during);
-    fake.on("GET",
-            "https://mobile-pushcl.np.communication.playstation.net/np/"
-            "serveraddr?version=2.1&fields=keepAliveStatus&"
-            "keepAliveStatusType=3",
-            {std::move(server)});
+    answer("GET",
+           "https://mobile-pushcl.np.communication.playstation.net/np/"
+           "serveraddr?version=2.1&fields=keepAliveStatus&"
+           "keepAliveStatusType=3",
+           {std::move(server)});
     push.enabled = true;
   }
 

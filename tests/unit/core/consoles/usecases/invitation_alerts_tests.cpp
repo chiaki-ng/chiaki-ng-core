@@ -1,7 +1,13 @@
 #include "tests/unit/core/consoles/usecases/invitations_rig.hpp"
 
+#include "src/core/consoles/usecases/push_alerts.hpp"
+#include "src/core/users/adapters/push_channel.hpp"
+
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -34,6 +40,76 @@ TEST_F(InvitationAlerts, AnnounceTheNewInvitationOnAPush) {
             "Bearer " + std::string{Rig::token});
   EXPECT_EQ(server.header("X-PSN-APP-TYPE"), "MOBILE_APP.PSAPP");
   EXPECT_EQ(rig.account.http.count("userNotificationManager"), 2);
+  EXPECT_EQ(rig.account.http.count("serveraddr"), 1);
+}
+
+class VoiceChatEar final : public libchiaking::users::PushChannel::Listener {
+ public:
+  void on_push(const libchiaking::psn::rest::Notification&) override {}
+
+  void on_news(const libchiaking::users::PushChannel::News& news) override {
+    if (news.kind == libchiaking::users::PushChannel::News::Kind::opened)
+      opened = true;
+  }
+
+  std::atomic<bool> opened{};
+};
+
+TEST_F(InvitationAlerts, KeepOnlyTheirOwnPushesWhilePartySignallingFloods) {
+  Reply slow{200,
+             Rig::notifications({Rig::notification("NUC3", Rig::session_a),
+                                 Rig::notification("NUC3", Rig::session_b)})};
+  slow.during = [] {
+    test_support::LiveProviders::nap(std::chrono::milliseconds{300});
+  };
+  rig.lists(
+      {{200, Rig::notifications({Rig::notification("NUC3", Rig::session_a)})},
+       slow});
+  std::vector<std::string> pushed{
+      R"({"dataType":"psn:sessionManager:sys:v2:ps:invitations:created"})",
+      R"({"dataType":"np:service:gamingLoungeGroups","from":{"onlineId":"Friend"},)"
+      R"("body":{"extendedData":{"data":{"value":{"pushEventId":"101",)"
+      R"("groupId":"group-2","threadId":"thread-2","messageUid":"m-2"}}}}})"};
+  for (int signal = 0;
+       signal < 3 * static_cast<int>(
+                        libchiaking::consoles::usecases::PushAlerts::most_held);
+       ++signal)
+    pushed.emplace_back(
+        R"({"dataType":"psn:sessionManager:sys:v2:ps:customMessage:created",)"
+        R"("body":{"data":{"sessionId":"party-1"}}})");
+  PushServer server{std::move(pushed)};
+  Arrivals arrivals;
+  rig.watch(server, arrivals, [&] {
+    return !arrivals.seen().empty() && !arrivals.heard().empty();
+  });
+  EXPECT_EQ(arrivals.seen(), Sessions{std::string{Rig::session_b}});
+  ASSERT_EQ(arrivals.heard().size(), 1U);
+  EXPECT_EQ(arrivals.heard()[0].sender, "Friend");
+}
+
+TEST_F(InvitationAlerts,
+       ShareTheirPushChannelWithAVoiceChatWithoutReconnecting) {
+  rig.lists(
+      {{200, Rig::notifications({Rig::notification("NUC3", Rig::session_a)})},
+       {200, Rig::notifications({Rig::notification("NUC3", Rig::session_a),
+                                 Rig::notification("NUC3", Rig::session_b)})}});
+  PushServer server{
+      {R"({"dataType":"psn:sessionManager:sys:v2:ps:invitations:created"})"}};
+  Arrivals arrivals;
+  VoiceChatEar voice;
+  std::optional<libchiaking::users::PushChannel::Subscription> joined;
+  rig.watch(server, arrivals, [&] {
+    if (!arrivals.anything()) return false;
+    auto subscribed =
+        libchiaking::users::PushChannel::subscribe(*rig.user, server, voice);
+    EXPECT_TRUE(subscribed);
+    if (subscribed) joined.emplace(std::move(subscribed).value());
+    return true;
+  });
+  EXPECT_TRUE(voice.opened);
+  EXPECT_EQ(arrivals.seen(), Sessions{std::string{Rig::session_b}});
+  EXPECT_EQ(server.connects, 1);
+  joined.reset();
   EXPECT_EQ(rig.account.http.count("serveraddr"), 1);
 }
 

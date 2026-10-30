@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <variant>
 
@@ -162,6 +163,66 @@ TEST_F(VoiceLifecycle, RefusesStaleAndUnexpectedEvents) {
   EXPECT_TRUE(context.effects.empty());
   EXPECT_TRUE(machine.process(MembersChanged{visit}));
   EXPECT_TRUE(context.effects.empty());
+}
+
+TEST_F(VoiceLifecycle, JoinsAgainWhenRemovedAndKeepsItsSeat) {
+  ASSERT_NO_FATAL_FAILURE(seated_live(machine, context));
+  EXPECT_TRUE(machine.process(Removed{visit}));
+  EXPECT_EQ(machine.state(), Step::rejoining);
+  EXPECT_EQ(take<Rejoin>(context).attempt_id, visit);
+  EXPECT_TRUE(machine.process(MembersChanged{visit}));
+  EXPECT_TRUE(machine.process(Removed{visit}));
+  EXPECT_TRUE(context.effects.empty());
+  EXPECT_TRUE(machine.process(Rejoined{visit, true}));
+  EXPECT_EQ(machine.state(), Step::live);
+  static_cast<void>(take<SyncMembers>(context));
+  EXPECT_TRUE(context.effects.empty());
+}
+
+TEST_F(VoiceLifecycle, ReadsThePartyForANewSeatWhenTheOldOneIsGone) {
+  ASSERT_NO_FATAL_FAILURE(seated_live(machine, context));
+  EXPECT_TRUE(machine.process(Removed{visit}));
+  static_cast<void>(take<Rejoin>(context));
+  EXPECT_TRUE(machine.process(Rejoined{visit, false}));
+  EXPECT_EQ(machine.state(), Step::reading);
+  static_cast<void>(take<ReadParty>(context));
+  EXPECT_TRUE(machine.process(PartyRead{visit, true}));
+  EXPECT_EQ(machine.state(), Step::seating);
+  static_cast<void>(take<TakeSeat>(context));
+}
+
+TEST_F(VoiceLifecycle, ARefusedRejoinFailsAsRemoved) {
+  ASSERT_NO_FATAL_FAILURE(seated_live(machine, context));
+  EXPECT_TRUE(machine.process(Removed{visit}));
+  static_cast<void>(take<Rejoin>(context));
+  EXPECT_TRUE(machine.process(Failed{visit, Error::removed}));
+  static_cast<void>(take<Cleanup>(context));
+  EXPECT_TRUE(machine.process(Closed{visit, true}));
+  EXPECT_EQ(take<PublishFailed>(context).error, Error::removed);
+  EXPECT_EQ(machine.state(), Step::failed);
+}
+
+TEST_F(VoiceLifecycle, StopsJoiningAgainAfterTheLastRejoin) {
+  ASSERT_NO_FATAL_FAILURE(seated_live(machine, context));
+  for (std::size_t round = 0; round < LifecycleContext::most_rejoins; ++round) {
+    ASSERT_TRUE(machine.process(Removed{visit}));
+    static_cast<void>(take<Rejoin>(context));
+    ASSERT_TRUE(machine.process(Rejoined{visit, true}));
+    static_cast<void>(take<SyncMembers>(context));
+  }
+  EXPECT_TRUE(machine.process(Removed{visit}));
+  EXPECT_EQ(machine.state(), Step::leaving);
+  static_cast<void>(take<Cleanup>(context));
+  EXPECT_TRUE(machine.process(Closed{visit, true}));
+  EXPECT_EQ(take<PublishFailed>(context).error, Error::removed);
+}
+
+TEST_F(VoiceLifecycle, ARemovalBeforeLiveIsRefused) {
+  ASSERT_TRUE(machine.process(Start{visit}));
+  static_cast<void>(take<JoinParty>(context));
+  EXPECT_FALSE(machine.process(Removed{visit}));
+  EXPECT_EQ(context.unexpected_events, 1U);
+  EXPECT_EQ(machine.state(), Step::joining);
 }
 
 }  // namespace

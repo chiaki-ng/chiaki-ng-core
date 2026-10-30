@@ -30,7 +30,8 @@ class StartParty {
   /// @param listener Receives the visit's status; must outlive the visit.
   /// @return The running visit.
   /// @retval VoiceJoinRefusal::signed_out The user's sign-in has expired.
-  /// @retval VoiceJoinRefusal::internal The visit's threads could not start.
+  /// @retval VoiceJoinRefusal::internal The visit's thread could not start,
+  ///     or the account's push channel refused the visit.
   [[nodiscard]] static auto open(VoiceChat::Core::Ports ports,
                                  VoiceChatListener& listener)
       -> Expected<std::unique_ptr<VoiceChat::Core>, VoiceJoinRefusal>;

@@ -172,8 +172,9 @@ auto KnownConsoles::watch_alerts(users::PsUser& of, AlertWatcher& watcher,
   if (websocket == nullptr)
     return unexpected(
         users::Unanswered{users::Unanswered::Reason::unavailable});
-  return usecases::PushAlerts{core_->http(),  *websocket,     core_->clock(),
-                              core_->pause(), core_->log()}
+  return usecases::PushAlerts{core_->http(),      *websocket,
+                              core_->threading(), core_->clock(),
+                              core_->pause(),     core_->log()}
       .run(of, watcher, stop);
 }
 

@@ -29,6 +29,7 @@
 #include "src/core/psn/rest/push/push.hpp"
 #include "src/core/psn/rest/rtc_bridge/rtc_bridge.hpp"
 #include "src/core/psn/rest/session_manager/party_sessions.hpp"
+#include "src/core/users/adapters/push_channel.hpp"
 #include "src/core/utils/containers/bounded_queue.hpp"
 
 #include <array>
@@ -58,13 +59,13 @@ namespace libchiaking::party {
 ///
 /// The visit thread owns the lifecycle machine, the direct-link machines
 /// and everything the visit acquires; it carries out each effect and feeds
-/// back the result. A second thread listens on a push channel opened as the
-/// mobile app and hands the party's notifications to the visit thread. A
-/// third, started once live, plays the party and sends the microphone every
-/// frame. The public calls only queue commands. Destroying the object asks
-/// the visit to leave, waits up to leave_wait for it, then stops the
-/// threads.
-class VoiceChat::Core {
+/// back the result. The visit listens on the account's users::PushChannel,
+/// shared with the alerts watch and any other visit, whose thread hands the
+/// party's notifications to the visit thread. A second thread, started once
+/// live, plays the party and sends the microphone every frame. The public calls
+/// only queue commands. Destroying the object asks the visit to leave, waits up
+/// to leave_wait for it, then stops the threads.
+class VoiceChat::Core final : private users::PushChannel::Listener {
  public:
   /// @brief The host's providers a visit uses. Every reference is borrowed
   /// and must outlive the visit.
@@ -73,7 +74,8 @@ class VoiceChat::Core {
     users::PsUser& user;
     /// @brief Sends PSN and bridge requests.
     platform::HttpProvider& http;
-    /// @brief Opens the push channel.
+    /// @brief Opens the account's push channel when nothing holds it open
+    /// yet.
     platform::WebSocketProvider& websocket;
     /// @brief Opens the connections to the bridge and to members.
     platform::PeerConnectionProvider& peers;
@@ -87,6 +89,10 @@ class VoiceChat::Core {
     platform::DiagnosticsProvider* log;
     /// @brief How long the direct path to each member waits at each step.
     direct_link::Timings direct_timings{};
+    /// @brief How long joining or starting a party waits for the account's
+    /// push connection to open before going ahead without it; as long as
+    /// any step may take.
+    std::chrono::milliseconds push_wait{std::chrono::seconds{30}};
   };
 
   /// @brief The STUN server a party's members use.
@@ -100,10 +106,6 @@ class VoiceChat::Core {
   static constexpr std::chrono::milliseconds frame_length{20};
   /// @brief How long the visit thread waits for work when idle.
   static constexpr std::chrono::milliseconds idle_wait{5};
-  /// @brief How long the join waits for the push connection.
-  static constexpr std::chrono::seconds push_wait{5};
-  /// @brief How long the push thread rests before connecting again.
-  static constexpr std::chrono::seconds push_retry{3};
   /// @brief Microphone blocks queued before the oldest is dropped.
   static constexpr std::size_t microphone_capacity = 8;
   /// @brief Received packets queued for the audio thread before the oldest
@@ -151,16 +153,17 @@ class VoiceChat::Core {
   /// @param ports The host's providers.
   /// @param listener Receives status and audio.
   Core(Ports ports, VoiceChatListener& listener);
-  /// @brief Leaves the party and stops the threads.
-  ~Core();
+  /// @brief Leaves the party, stops the threads and stops listening for
+  /// pushes.
+  ~Core() override;
   /// @brief Not copyable.
   Core(const Core&) = delete;
   /// @brief Not copy-assignable.
   auto operator=(const Core&) -> Core& = delete;
 
-  /// @brief Starts the visit and push threads.
+  /// @brief Starts listening for pushes and starts the visit thread.
   ///
-  /// @return False when a thread could not be started.
+  /// @return False when the thread could not be started.
   [[nodiscard]] auto start() -> bool;
   /// @brief Queues a request to leave.
   void leave();
@@ -192,10 +195,25 @@ class VoiceChat::Core {
     /// @brief The notification.
     psn::rest::Notification notification;
   };
+  /// @brief Command: the push connection opened again after it dropped, so
+  /// pushes may have been missed.
+  struct CatchUpCommand {};
   /// @brief Anything queued for the visit thread.
-  using Command = std::variant<LeaveCommand, MuteCommand, PushCommand>;
+  using Command =
+      std::variant<LeaveCommand, MuteCommand, PushCommand, CatchUpCommand>;
   /// @brief One microphone block.
   using MicrophoneBlock = std::array<std::int16_t, samples_per_frame>;
+
+  /// @brief Where the account's push connection stands for the visit.
+  enum class PushWait : std::uint8_t {
+    /// @brief Not open yet; the join waits.
+    waiting,
+    /// @brief Open; pushes reach the visit.
+    open,
+    /// @brief It did not open within Ports::push_wait, so the party was
+    /// joined without it; once it opens the party is read again.
+    gave_up,
+  };
 
   /// @brief A member as the visit knows them.
   struct Member {
@@ -316,8 +334,17 @@ class VoiceChat::Core {
 
   /// @brief The visit thread's body.
   void run();
-  /// @brief The push thread's body.
-  void listen();
+  /// @brief Queues a notification of the visit's party for the visit
+  /// thread; called on the push channel's thread.
+  ///
+  /// @param push The notification.
+  void on_push(const psn::rest::Notification& push) override;
+  /// @brief Marks the push connection open, and queues a catch-up when it
+  /// opened again or only after the party was joined without it; called on
+  /// the push channel's thread.
+  ///
+  /// @param news What happened to the connection.
+  void on_news(const users::PushChannel::News& news) override;
   /// @brief Carries out queued lifecycle effects until none are left.
   void drive();
   /// @brief Feeds an event to the machine and refreshes the status.
@@ -331,8 +358,9 @@ class VoiceChat::Core {
   /// @param error What failed.
   void fail(voice_lifecycle::Error error);
 
-  /// @brief Waits for the push connection, or for leaving to be asked,
-  /// then makes the push context a membership names.
+  /// @brief Waits up to Ports::push_wait for the push connection to open,
+  /// or for leaving to be asked, then makes the push context a membership
+  /// names.
   ///
   /// The membership is made only after the push connection is up: a push
   /// connection that comes up after the membership exists replaces the
@@ -351,6 +379,13 @@ class VoiceChat::Core {
   void create_party();
   /// @brief Joins the party.
   void join_party();
+  /// @brief Joins the party again after PSN stopped listing the user, with
+  /// the same member properties, writes the presence and member data again
+  /// and feeds Rejoined; fails with Error::removed when PSN refuses.
+  void rejoin_party();
+  /// @brief Lets go of the bridge connection, its seat and everything about
+  /// its channels, so the normal path takes a new seat.
+  void forget_bridge();
   /// @brief Reads the party and feeds PartyRead.
   void read_party();
   /// @brief Writes the user's `customData3` once, after the first read.
@@ -628,9 +663,9 @@ class VoiceChat::Core {
   bool muted_{};
   /// @brief Whether the audio is running.
   bool audio_live_{};
-  /// @brief Whether the push connection was tried, so the join can follow
-  /// it.
-  bool push_ready_{};
+  /// @brief Where the push connection stands for the join. Set by the push
+  /// channel's thread and by the join's wait.
+  PushWait push_state_{PushWait::waiting};
 
   /// @brief The lifecycle's effects and counters.
   voice_lifecycle::LifecycleContext context_;
@@ -738,8 +773,9 @@ class VoiceChat::Core {
 
   /// @brief The visit thread.
   platform::Thread visit_thread_;
-  /// @brief The push thread.
-  platform::Thread push_thread_;
+  /// @brief The visit's place on the account's push channel; empty when
+  /// the channel refused it.
+  std::optional<users::PushChannel::Subscription> push_;
 };
 
 }  // namespace libchiaking::party

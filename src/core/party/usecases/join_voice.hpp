@@ -36,7 +36,8 @@ class JoinVoice {
   /// @retval VoiceJoinRefusal::signed_out The user's sign-in has expired.
   /// @retval VoiceJoinRefusal::invalid_party The party id is empty or longer
   ///     than longest_party_id.
-  /// @retval VoiceJoinRefusal::internal The visit's threads could not start.
+  /// @retval VoiceJoinRefusal::internal The visit's thread could not start,
+  ///     or the account's push channel refused the visit.
   [[nodiscard]] static auto open(VoiceChat::Core::Ports ports,
                                  std::string_view party_id,
                                  VoiceChatListener& listener)

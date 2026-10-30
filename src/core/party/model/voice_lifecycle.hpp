@@ -46,6 +46,9 @@ enum class Step : std::uint8_t {
   configuring,
   /// @brief In the voice chat.
   live,
+  /// @brief In the voice chat, but PSN no longer lists the user, so the
+  /// user joins the party again.
+  rejoining,
   /// @brief Giving the seat and the membership back.
   leaving,
   /// @brief Left as asked.
@@ -75,6 +78,9 @@ enum class Error : std::uint8_t {
   timeout,
   /// @brief The party ended while the user was in it.
   party_ended,
+  /// @brief PSN stopped listing the user in the party and joining again
+  /// failed, or it kept happening.
+  removed,
   /// @brief Only giving the seat or membership back failed.
   cleanup_failure,
 };
@@ -103,6 +109,8 @@ struct ConnectingState {};
 struct ConfiguringState {};
 /// @brief Machine state behind Step::live.
 struct LiveState {};
+/// @brief Machine state behind Step::rejoining.
+struct RejoiningState {};
 /// @brief Machine state behind Step::leaving.
 struct LeavingState {};
 /// @brief Machine state behind Step::left; final.
@@ -180,6 +188,20 @@ struct MembersChanged {
   /// @brief The visit the event belongs to.
   std::uint64_t attempt_id{};
 };
+/// @brief Event: a read of the party no longer lists the user, or PSN
+/// refused the read as if the user were not a member.
+struct Removed {
+  /// @brief The visit the event belongs to.
+  std::uint64_t attempt_id{};
+};
+/// @brief Event: the user is a member of the party again.
+struct Rejoined {
+  /// @brief The visit the event belongs to.
+  std::uint64_t attempt_id{};
+  /// @brief Whether the user's bridge seat is still theirs, so the visit
+  /// goes on with it; otherwise the party is read and a new seat taken.
+  bool seated{};
+};
 /// @brief Event: the user asked to leave.
 struct Leave {
   /// @brief The visit the event belongs to.
@@ -247,6 +269,12 @@ struct SyncMembers {
   /// @brief The visit the effect belongs to.
   std::uint64_t attempt_id{};
 };
+/// @brief Effect: join the party again with the same member properties,
+/// write the presence and the member data again, and report Rejoined.
+struct Rejoin {
+  /// @brief The visit the effect belongs to.
+  std::uint64_t attempt_id{};
+};
 /// @brief Effect: start the microphone and play the party.
 struct StartAudio {
   /// @brief The visit the effect belongs to.
@@ -275,8 +303,8 @@ struct PublishFailed {
 /// @brief Any effect the machine can queue.
 using LifecycleEffect =
     std::variant<CreateParty, JoinParty, ReadParty, CreateBridge, PublishBridge,
-                 TakeSeat, AnswerOffer, Configure, SyncMembers, StartAudio,
-                 Cleanup, PublishLeft, PublishFailed>;
+                 TakeSeat, AnswerOffer, Configure, SyncMembers, Rejoin,
+                 StartAudio, Cleanup, PublishLeft, PublishFailed>;
 
 /// @brief How the visit is to end once leaving finishes.
 enum class DesiredOutcome : std::uint8_t {
@@ -292,6 +320,10 @@ enum class DesiredOutcome : std::uint8_t {
 /// Owned by the runner, which drains #effects after each event it
 /// processes. Not safe to share between threads.
 struct LifecycleContext {
+  /// @brief How many times one visit may join again after PSN stopped
+  /// listing the user, before it ends with Error::removed.
+  static constexpr std::size_t most_rejoins = 3;
+
   /// @brief Effects queued by transitions and not yet carried out, oldest
   /// first.
   std::deque<LifecycleEffect> effects;
@@ -302,6 +334,8 @@ struct LifecycleContext {
   DesiredOutcome desired{DesiredOutcome::left};
   /// @brief The first failure of the visit; empty while none happened.
   std::optional<Error> error{};
+  /// @brief How many times this visit joined again after being removed.
+  std::size_t rejoins{};
   /// @brief Events refused because they named another visit.
   std::size_t stale_events{};
   /// @brief Events refused because the current state does not accept them,
@@ -326,7 +360,10 @@ struct LifecycleContext {
 /// BridgeTaken reads the party again to use the bridge that won. SeatOffered
 /// answers, Answered waits for the control channel, ControlOpened configures
 /// and Configured goes live, starting the audio and syncing members.
-/// MembersChanged syncs again while configuring or live. Leave and Failed in
+/// MembersChanged syncs again while live. Removed while live joins again,
+/// up to LifecycleContext::most_rejoins times and then fails with
+/// Error::removed; Rejoined goes back to live with its seat, or reads the
+/// party to take a new one. Leave and Failed in
 /// any active step queue a Cleanup and move to leaving, where Closed ends
 /// the visit as left or failed. A failed release always ends it failed. The
 /// final states accept nothing, so a machine serves one visit.
@@ -380,6 +417,21 @@ struct LifecycleFsm {
                          LifecycleContext& context) {
       context.effects.emplace_back(SyncMembers{event.attempt_id});
     };
+    const auto rejoin = [](const Removed& event, LifecycleContext& context) {
+      ++context.rejoins;
+      context.effects.emplace_back(Rejoin{event.attempt_id});
+    };
+    const auto give_up = [](const Removed& event, LifecycleContext& context) {
+      context.desired = DesiredOutcome::failed;
+      context.error = Error::removed;
+      context.effects.emplace_back(Cleanup{event.attempt_id});
+    };
+    const auto resume = [](const Rejoined& event, LifecycleContext& context) {
+      context.effects.emplace_back(SyncMembers{event.attempt_id});
+    };
+    const auto reseat = [](const Rejoined& event, LifecycleContext& context) {
+      context.effects.emplace_back(ReadParty{event.attempt_id});
+    };
     const auto leave = [](const Leave& event, LifecycleContext& context) {
       context.desired = DesiredOutcome::left;
       context.effects.emplace_back(Cleanup{event.attempt_id});
@@ -413,6 +465,12 @@ struct LifecycleFsm {
     };
     const auto unbridged = [](const PartyRead& event) {
       return !event.has_bridge;
+    };
+    const auto may_rejoin = [](const LifecycleContext& context) {
+      return context.rejoins < LifecycleContext::most_rejoins;
+    };
+    const auto still_seated = [](const Rejoined& event) {
+      return event.seated;
     };
     const auto ended_left = [](const Closed& event,
                                const LifecycleContext& context) {
@@ -449,6 +507,14 @@ struct LifecycleFsm {
             state<LiveState>,
         state<ConfiguringState> + event<MembersChanged> / absorb,
         state<LiveState> + event<MembersChanged> / sync,
+        state<LiveState> + event<Removed>[may_rejoin] / rejoin =
+            state<RejoiningState>,
+        state<LiveState> + event<Removed> / give_up = state<LeavingState>,
+        state<RejoiningState> + event<Rejoined>[still_seated] / resume =
+            state<LiveState>,
+        state<RejoiningState> + event<Rejoined> / reseat = state<ReadingState>,
+        state<RejoiningState> + event<MembersChanged> / absorb,
+        state<RejoiningState> + event<Removed> / absorb,
         state<CreatingPartyState> + event<MembersChanged> / absorb,
         state<JoiningState> + event<MembersChanged> / absorb,
         state<ReadingState> + event<MembersChanged> / absorb,
@@ -469,6 +535,7 @@ struct LifecycleFsm {
         state<ConnectingState> + event<Leave> / leave = state<LeavingState>,
         state<ConfiguringState> + event<Leave> / leave = state<LeavingState>,
         state<LiveState> + event<Leave> / leave = state<LeavingState>,
+        state<RejoiningState> + event<Leave> / leave = state<LeavingState>,
 
         state<CreatingPartyState> + event<Failed> / fail = state<LeavingState>,
         state<JoiningState> + event<Failed> / fail = state<LeavingState>,
@@ -481,10 +548,12 @@ struct LifecycleFsm {
         state<ConnectingState> + event<Failed> / fail = state<LeavingState>,
         state<ConfiguringState> + event<Failed> / fail = state<LeavingState>,
         state<LiveState> + event<Failed> / fail = state<LeavingState>,
+        state<RejoiningState> + event<Failed> / fail = state<LeavingState>,
 
         state<LeavingState> + event<Failed> / record_leaving_failure,
         state<LeavingState> + event<Leave> / absorb,
         state<LeavingState> + event<MembersChanged> / absorb,
+        state<LeavingState> + event<Removed> / absorb,
         state<LeavingState> + event<Closed>[ended_left] / publish_terminal =
             state<LeftState>,
         state<LeavingState> + event<Closed>[ended_failed] / publish_terminal =
@@ -565,6 +634,7 @@ class Lifecycle {
     if (machine_.is(sml::state<ConnectingState>)) return Step::connecting;
     if (machine_.is(sml::state<ConfiguringState>)) return Step::configuring;
     if (machine_.is(sml::state<LiveState>)) return Step::live;
+    if (machine_.is(sml::state<RejoiningState>)) return Step::rejoining;
     if (machine_.is(sml::state<LeavingState>)) return Step::leaving;
     if (machine_.is(sml::state<LeftState>)) return Step::left;
     return Step::failed;

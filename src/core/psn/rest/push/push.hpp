@@ -151,6 +151,11 @@ class Notification {
   /// @param payload The message.
   /// @return As the byte overload.
   static auto parse(std::string_view payload) -> Notification;
+  /// @brief Copies the notification, so a listener can keep the one it was
+  /// handed.
+  ///
+  /// @return A notification with the same body, canonical form and type.
+  auto clone() const -> Notification;
 
   /// @brief Reads the type.
   ///

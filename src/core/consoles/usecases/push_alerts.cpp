@@ -5,22 +5,96 @@
 #include "src/core/consoles/usecases/invitations.hpp"
 #include "src/core/net/transport/http/client.hpp"
 #include "src/core/psn/rest/push/push.hpp"
-#include "src/core/users/ports/console_calls.hpp"
+#include "src/core/utils/containers/bounded_queue.hpp"
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <optional>
 #include <utility>
+#include <variant>
 
 namespace libchiaking::consoles::usecases {
 
+class PushAlerts::Inbox final : public users::PushChannel::Listener {
+ public:
+  /// @brief A push or a change of the channel.
+  using Item = std::variant<psn::rest::Notification, users::PushChannel::News>;
+
+  /// @brief Makes an empty inbox.
+  ///
+  /// @param threading Makes the lock.
+  /// @param clock Measures the waits.
+  Inbox(platform::ThreadingProvider& threading,
+        const platform::ClockProvider& clock)
+      : mutex_(threading),
+        ready_(threading, clock),
+        held_(most_held,
+              containers::BoundedQueue<Item>::WhenFull::shed_oldest) {}
+
+  /// @brief Holds a copy of a push the watch handles, an invitation or a
+  /// message, and lets every other push go, so party signalling never fills
+  /// the inbox.
+  ///
+  /// @param push The push.
+  void on_push(const psn::rest::Notification& push) override {
+    const auto type = push.type();
+    if (type != psn::rest::NotificationType::invitation_created &&
+        type != psn::rest::NotificationType::lounge_group_changed)
+      return;
+    hold(push.clone());
+  }
+
+  /// @brief Holds the news.
+  ///
+  /// @param news The news.
+  void on_news(const users::PushChannel::News& news) override { hold(news); }
+
+  /// @brief Waits for the oldest item held.
+  ///
+  /// @param stop Ends the wait.
+  /// @return The item, or nothing once stopped.
+  auto next(const platform::StopToken& stop) -> std::optional<Item> {
+    platform::Lock lock{mutex_};
+    while (held_.empty() && !stop.stop_requested())
+      static_cast<void>(ready_.wait_for(lock, wait_slice, stop,
+                                        [this] { return !held_.empty(); }));
+    if (stop.stop_requested()) return std::nullopt;
+    return held_.take();
+  }
+
+ private:
+  /// @brief How long one wait lasts before the stop is checked again.
+  static constexpr std::chrono::seconds wait_slice{1};
+
+  /// @brief Holds an item, dropping the oldest when full, and wakes next().
+  ///
+  /// @param item The item.
+  void hold(Item item) {
+    {
+      const platform::Lock lock{mutex_};
+      static_cast<void>(held_.push(std::move(item)));
+    }
+    ready_.notify_all();
+  }
+
+  /// @brief Guards #held_.
+  platform::Mutex mutex_;
+  /// @brief Wakes next().
+  platform::ConditionVariable ready_;
+  /// @brief The items, oldest first.
+  containers::BoundedQueue<Item> held_;
+};
+
 PushAlerts::PushAlerts(platform::HttpProvider& http,
                        platform::WebSocketProvider& websocket,
+                       platform::ThreadingProvider& threading,
                        const platform::ClockProvider& clock,
                        net::http::Waiter& waiter,
                        platform::DiagnosticsProvider* log) noexcept
     : http_(http),
       websocket_(websocket),
+      threading_(threading),
       clock_(clock),
       waiter_(waiter),
       log_(log) {}
@@ -39,31 +113,50 @@ auto PushAlerts::run(users::PsUser& user, AlertWatcher& watcher,
   for (const auto& invitation : first.value())
     if (invitation.kind == GameInvitation::Kind::game)
       known.insert(invitation.session_id);
-  std::size_t failed_opens = 0;
-  while (!stop.stop_requested()) {
-    net::http::Client http{http_, clock_, stop, log_};
-    auto connection = open(user, http, stop);
-    if (!connection) {
-      if (stop.stop_requested()) break;
-      note("[ALERTS] push channel did not open, HTTP " +
-           std::to_string(connection.error().http_status) +
-           (connection.error().is_cancelled() ? ", cancelled" : ""));
-      if (++failed_opens >= most_failed_opens) {
-        note("[ALERTS] watch ended: the push channel failed to open " +
-             std::to_string(failed_opens) + " times");
-        return unexpected(connection.error());
-      }
-    } else {
-      failed_opens = 0;
-      note("[ALERTS] listening for pushes");
-      listen(*connection.value(), user, watcher, known, stop);
-      static_cast<void>(connection.value()->close());
-      if (stop.stop_requested()) break;
+  Inbox inbox{threading_, clock_};
+  auto subscription = users::PushChannel::subscribe(user, websocket_, inbox);
+  if (!subscription) {
+    note("[ALERTS] watch ended: the push channel cannot be listened on");
+    return unexpected(
+        users::Unanswered{users::Unanswered::Reason::unavailable});
+  }
+  using Kind = users::PushChannel::News::Kind;
+  std::optional<std::uint64_t> failing_since;
+  while (auto item = inbox.next(stop)) {
+    if (auto* push = std::get_if<psn::rest::Notification>(&*item)) {
+      handle(*push, user, watcher, known, stop);
+      continue;
     }
-    const auto pause =
-        std::chrono::duration_cast<std::chrono::milliseconds>(reopen_pause);
-    if (!waiter_.wait_milliseconds(static_cast<int>(pause.count()), stop))
-      break;
+    const auto& news = std::get<users::PushChannel::News>(*item);
+    switch (news.kind) {
+      case Kind::opened:
+        failing_since.reset();
+        note("[ALERTS] listening for pushes");
+        break;
+      case Kind::reopened:
+        failing_since.reset();
+        note("[ALERTS] listening for pushes again, listing what was missed");
+        catch_up(user, watcher, known, stop);
+        break;
+      case Kind::dropped:
+        if (!failing_since) failing_since = clock_.now_microseconds();
+        note("[ALERTS] push channel dropped");
+        break;
+      case Kind::open_failed: {
+        const auto why = news.why.value_or(users::Unanswered{});
+        note("[ALERTS] push channel did not open, HTTP " +
+             std::to_string(why.http_status) +
+             (why.is_cancelled() ? ", cancelled" : ""));
+        const auto current = clock_.now_microseconds();
+        if (!failing_since) failing_since = current;
+        if (std::chrono::microseconds{static_cast<std::int64_t>(
+                current - *failing_since)} >= give_up_after) {
+          note("[ALERTS] watch ended: the push channel stayed closed");
+          return unexpected(why);
+        }
+        break;
+      }
+    }
   }
   note("[ALERTS] watch stopped");
   return {};
@@ -82,53 +175,37 @@ auto PushAlerts::arrivals(const std::vector<GameInvitation>& listed,
   return arrived;
 }
 
-auto PushAlerts::open(users::PsUser& user, net::http::Client& http,
-                      const platform::StopToken& stop)
-    -> Expected<std::unique_ptr<platform::WebSocketConnection>,
-                users::Unanswered> {
-  using Reason = users::Unanswered::Reason;
-  auto server = users::ConsoleCalls{user}.push_server(http);
-  if (!server) return unexpected(server.error());
-  auto channel = psn::rest::PushChannelRequest::create(
-      server.value().token, server.value().fqdn, psn::rest::PushApp::mobile);
-  if (!channel) return unexpected(users::Unanswered{Reason::unavailable});
-  auto connection = websocket_.connect(channel.value().request(), stop);
-  if (!connection) {
-    if (connection.error() == platform::WebSocketError::cancelled)
-      return unexpected(users::Unanswered::cancelled());
-    return unexpected(users::Unanswered{Reason::unavailable});
+void PushAlerts::catch_up(users::PsUser& user, AlertWatcher& watcher,
+                          std::set<std::string, std::less<>>& known,
+                          const platform::StopToken& stop) {
+  Invitations invitations{http_, clock_, log_, waiter_};
+  auto listed = invitations.list(user, stop);
+  if (!listed) {
+    note("[ALERTS] listing after the gap failed, HTTP " +
+         std::to_string(listed.error().http_status));
+    return;
   }
-  return std::move(connection.value());
+  for (const auto& invitation : arrivals(listed.value(), known))
+    tell(invitation, watcher);
 }
 
-void PushAlerts::listen(platform::WebSocketConnection& connection,
+void PushAlerts::handle(const psn::rest::Notification& push,
                         users::PsUser& user, AlertWatcher& watcher,
                         std::set<std::string, std::less<>>& known,
                         const platform::StopToken& stop) {
-  while (!stop.stop_requested()) {
-    auto message = connection.receive(stop);
-    if (!message) {
-      if (!stop.stop_requested())
-        note("[ALERTS] push channel dropped, error " +
-             std::to_string(static_cast<int>(message.error())));
-      return;
-    }
-    const auto push =
-        psn::rest::Notification::parse(message.value().payload.bytes());
-    if (push.type() == psn::rest::NotificationType::lounge_group_changed) {
-      tell_message(push, user, watcher);
-      continue;
-    }
-    if (push.type() != psn::rest::NotificationType::invitation_created) {
-      note("[ALERTS] push " + push.data_type() + " ignored");
-      continue;
-    }
-    note("[ALERTS] push " + push.data_type());
-    auto pushed = push.session_invitation();
-    announce(user, watcher, known,
-             pushed ? std::optional{std::move(pushed.value())} : std::nullopt,
-             stop);
+  if (push.type() == psn::rest::NotificationType::lounge_group_changed) {
+    tell_message(push, user, watcher);
+    return;
   }
+  if (push.type() != psn::rest::NotificationType::invitation_created) {
+    note("[ALERTS] push " + push.data_type() + " ignored");
+    return;
+  }
+  note("[ALERTS] push " + push.data_type());
+  auto pushed = push.session_invitation();
+  announce(user, watcher, known,
+           pushed ? std::optional{std::move(pushed.value())} : std::nullopt,
+           stop);
 }
 
 void PushAlerts::announce(users::PsUser& user, AlertWatcher& watcher,

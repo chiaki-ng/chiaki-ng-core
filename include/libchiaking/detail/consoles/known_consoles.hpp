@@ -443,13 +443,17 @@ class KnownConsoles {
   /// @brief Watches for game and party invitations and messages as PSN
   /// pushes them, until stopped.
   ///
-  /// Lists the invitations once, then opens the account's PSN push channel
-  /// as a mobile client, with the app token. The invitations are listed again
-  /// only when PSN pushes that an invitation was created, so nothing is asked
-  /// of PSN on a timer; each unread invitation not listed before goes to
-  /// `watcher`, as does each party invitation and each message another
-  /// account sends. A channel that drops is opened again after a
-  /// pause; blocks until `stop` fires or the channel cannot be opened.
+  /// Lists the invitations once, then listens on the account's PSN push
+  /// channel, opened as a mobile client with the app token. The account has
+  /// one channel, shared with any party voice chat of the same user, so a
+  /// watch started or stopped during a voice chat opens or closes no
+  /// connection. The invitations are listed again only when PSN pushes that
+  /// an invitation was created, so nothing is asked of PSN on a timer; each
+  /// unread invitation not listed before goes to `watcher`, as does each
+  /// party invitation and each message another account sends. A channel
+  /// that drops is opened again after a pause, and the invitations are
+  /// listed once more when it opens, so none pushed meanwhile is lost;
+  /// blocks until `stop` fires or the channel cannot be opened.
   ///
   /// @param of The signed-in user.
   /// @param watcher Told of each new invitation and message, on this
@@ -457,8 +461,9 @@ class KnownConsoles {
   /// @param stop Ends the watch.
   /// @return Nothing once stopped.
   /// @retval users::Unanswered The first listing failed, the push channel
-  ///     could not be opened again after several pauses, or no WebSocket
-  ///     provider is connected (Reason::unavailable).
+  ///     stayed closed for about two minutes, the channel is open through
+  ///     another WebSocket provider, or no WebSocket provider is connected
+  ///     (Reason::unavailable).
   [[nodiscard]] auto watch_alerts(users::PsUser& of, AlertWatcher& watcher,
                                   const platform::StopToken& stop)
       -> Expected<void, users::Unanswered>;

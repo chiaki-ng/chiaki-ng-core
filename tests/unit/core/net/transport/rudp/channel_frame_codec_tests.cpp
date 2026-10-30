@@ -3,7 +3,9 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -115,6 +117,17 @@ TEST(ChannelFrameCodec, ReadsAndWritesDataFramesAndTheirAcknowledgements) {
   EXPECT_EQ(ack->type, std::to_underlying(ChannelFrameType::data_ack));
   EXPECT_EQ(ack->counter, 0x8df9);
   EXPECT_EQ(hex(ack->payload), "8df94c48012c");
+}
+
+TEST(ChannelFrameCodec, KnowsOnlyTheTypesItNames) {
+  for (const auto type : {ChannelFrameType::init, ChannelFrameType::init_reply,
+                          ChannelFrameType::ack, ChannelFrameType::keepalive,
+                          ChannelFrameType::keepalive_ack,
+                          ChannelFrameType::data, ChannelFrameType::data_ack})
+    EXPECT_TRUE(ChannelFrameCodec::known(std::to_underlying(type)));
+  for (const std::uint16_t type :
+       std::array<std::uint16_t, 5>{0x0000, 0x5070, 0x0470, 0x8071, 0xffff})
+    EXPECT_FALSE(ChannelFrameCodec::known(type));
 }
 
 TEST(ChannelFrameCodec, ReadsBackWhatItWrites) {

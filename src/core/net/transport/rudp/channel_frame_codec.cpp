@@ -8,6 +8,12 @@
 
 namespace libchiaking::net::transport::rudp {
 
+auto ChannelFrameCodec::known(std::uint16_t type) noexcept -> bool {
+  return std::ranges::any_of(known_types, [type](ChannelFrameType named) {
+    return std::to_underlying(named) == type;
+  });
+}
+
 auto ChannelFrameCodec::decode(std::span<const std::byte> packet)
     -> std::optional<ChannelFrame> {
   if (packet.size() < header_bytes + 2 ||

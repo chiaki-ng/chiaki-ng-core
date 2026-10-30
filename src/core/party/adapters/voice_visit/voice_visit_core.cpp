@@ -10,11 +10,13 @@
 #include "src/core/users/ports/party_calls.hpp"
 #include "src/core/utils/bytes/endian.hpp"
 #include "src/core/utils/text/ascii.hpp"
+#include "src/core/utils/text/hex.hpp"
 #include "src/core/utils/text/uuid.hpp"
 #include "src/core/utils/timing/deadline.hpp"
 
 #include <algorithm>
 #include <cstdlib>
+#include <format>
 #include <limits>
 #include <memory>
 #include <utility>
@@ -136,6 +138,43 @@ void VoiceChat::Core::note(const std::string& text) const {
   ports_.log->write({platform::LogSeverity::info, "[PARTY] " + text});
 }
 
+void VoiceChat::Core::probe(const std::string& text) const {
+  if (ports_.log == nullptr) return;
+  ports_.log->write({platform::LogSeverity::debug, "[PARTY] probe: " + text});
+}
+
+auto VoiceChat::Core::hex_prefix(std::span<const std::byte> bytes)
+    -> std::string {
+  std::string shown;
+  for (const auto byte : bytes.first(std::min(bytes.size(), probe_bytes))) {
+    if (!shown.empty()) shown.push_back(' ');
+    text::append_hex(shown, std::span{&byte, 1});
+  }
+  if (bytes.size() > probe_bytes) shown.append(" ...");
+  return shown;
+}
+
+auto VoiceChat::Core::data_changes(const party_wire::MemberData& before,
+                                   const party_wire::MemberData& after)
+    -> std::string {
+  std::string changed;
+  const auto add = [&changed](bool differs, std::string_view name) {
+    if (!differs) return;
+    if (!changed.empty()) changed.append(", ");
+    changed.append(name);
+  };
+  add(before.talking != after.talking, "talking");
+  add(before.bridge_only != after.bridge_only, "bridge_only");
+  add(before.version != after.version, "version");
+  add(before.microphone_muted != after.microphone_muted,
+      after.microphone_muted ? "microphone_muted (now 1)"
+                             : "microphone_muted (now 0)");
+  add(before.channel_muted != after.channel_muted, "channel_muted");
+  add(before.transcription != after.transcription, "transcription");
+  add(before.bridge_seat != after.bridge_seat, "bridge_seat");
+  return changed;
+}
+
 auto VoiceChat::Core::random(std::span<std::byte> bytes) -> bool {
   return ports_.random.fill_bytes(bytes).has_value();
 }
@@ -212,16 +251,21 @@ void VoiceChat::Core::run() {
 
 void VoiceChat::Core::on_push(const psn::rest::Notification& push) {
   const auto type = push.type();
-  if (type != psn::rest::NotificationType::party_changed &&
-      type != psn::rest::NotificationType::party_message_created &&
-      type != psn::rest::NotificationType::party_deleted)
-    return;
+  const bool acted_on =
+      type == psn::rest::NotificationType::party_changed ||
+      type == psn::rest::NotificationType::party_message_created ||
+      type == psn::rest::NotificationType::party_deleted;
   {
     platform::Lock lock{mutex_};
     if (finished_ || party_id_.empty() ||
         !push.belongs_to_session(party_id_, true))
       return;
-    commands_.emplace_back(PushCommand{push.clone()});
+    if (acted_on) commands_.emplace_back(PushCommand{push.clone()});
+  }
+  if (!acted_on) {
+    probe("push " + push.data_type() + ", " + std::to_string(push.size()) +
+          " bytes, not acted on");
+    return;
   }
   ready_.notify_all();
 }
@@ -439,6 +483,14 @@ void VoiceChat::Core::read_party() {
     member.online_id = listed.online_id;
     if (!listed.custom_data4.empty())
       if (auto data = party_wire::MemberData::read(listed.custom_data4)) {
+        if (!member.custom_data4.empty() &&
+            member.custom_data4 != listed.custom_data4) {
+          const auto changed = data_changes(member.data, *data);
+          probe(
+              member_tag(listed.member.account_id) + " changed customData4: " +
+              (changed.empty() ? "entries the visit does not read" : changed));
+        }
+        member.custom_data4 = listed.custom_data4;
         auto seat = std::move(member.data.bridge_seat);
         member.data = std::move(*data);
         if (!member.data.bridge_seat) member.data.bridge_seat = std::move(seat);
@@ -986,6 +1038,8 @@ void VoiceChat::Core::handle(Command command) {
       return;
     }
     default:
+      probe("push " + push.data_type() + ", " + std::to_string(push.size()) +
+            " bytes, reading the party");
       feed(lifecycle::MembersChanged{attempt});
       return;
   }
@@ -1218,6 +1272,8 @@ void VoiceChat::Core::handle_bridge(std::string_view text) {
       bridge_event.type == "peerDeleted" ||
       bridge_event.type == "dataChannelCreated")
     reread_due_ = true;
+  else if (bridge_event.type != "dataChannelDeleted")
+    probe("bridge event " + bridge_event.type);
 }
 
 void VoiceChat::Core::handle_greeting(std::uint16_t stream,
@@ -1288,6 +1344,10 @@ auto VoiceChat::Core::handle_rudp(platform::PeerConnection& connection,
   const auto frame = rudp::ChannelFrameCodec::decode(data);
   if (!frame) return false;
   auto& channel = rudp_channel(channels, stream, pace);
+  if (!rudp::ChannelFrameCodec::known(frame->type))
+    probe(std::format("frame type 0x{:04x}", frame->type) + " on channel " +
+          std::to_string(stream) + " from " + member_tag(account_id) + ", " +
+          std::to_string(data.size()) + " bytes: " + hex_prefix(data));
   if (frame->type == std::to_underlying(rudp::ChannelFrameType::init) &&
       channel.handshake.stage() == handshake::Stage::established) {
     channel.told_muted.reset();
@@ -1337,10 +1397,25 @@ auto VoiceChat::Core::handle_rudp(platform::PeerConnection& connection,
 void VoiceChat::Core::handle_member_message(std::span<const std::byte> message,
                                             std::uint64_t account_id) {
   const auto mute = party_wire::MemberMute::read(message);
-  if (!mute || account_id == 0 || mute->muter().account_id != account_id ||
-      mute->member().account_id != me_.account_id ||
-      mute->party_id() != party_id_)
+  if (!mute) {
+    probe("data message from " + member_tag(account_id) + " that is no mute (" +
+          std::to_string(std::to_underlying(mute.error())) + "), " +
+          std::to_string(message.size()) + " bytes: " + hex_prefix(message));
     return;
+  }
+  if (account_id == 0 || mute->muter().account_id != account_id ||
+      mute->member().account_id != me_.account_id ||
+      mute->party_id() != party_id_) {
+    probe("mute message from " + member_tag(account_id) + " by " +
+          member_tag(mute->muter().account_id) + " about " +
+          (mute->member().account_id == me_.account_id
+               ? std::string{"the user"}
+               : member_tag(mute->member().account_id)) +
+          (mute->muted() ? ", muted" : ", unmuted") + ", sequence " +
+          std::to_string(mute->sequence()) +
+          (mute->party_id() == party_id_ ? "" : ", another party"));
+    return;
+  }
   const auto found = members_.find(account_id);
   if (found == members_.end() ||
       mute->sequence() <= found->second.mute_sequence)

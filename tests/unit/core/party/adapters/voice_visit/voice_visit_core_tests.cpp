@@ -1284,6 +1284,75 @@ TEST(PartyVoiceVisit, ShowsAMemberWhoMutedTheUserAndAcknowledgesTheirMessage) {
   bridge_rig.leave();
 }
 
+TEST(PartyVoiceVisit, LogsChannelTrafficItDoesNotActOn) {
+  BridgeRudp bridge_rig;
+  bridge_rig.start();
+  auto& bridge = *bridge_rig.bridge;
+  auto& log = bridge_rig.rig.log;
+  constexpr auto rudp = BridgeRudp::rudp;
+
+  push_binary(bridge, rudp, "010008008008000750705eac");
+  push_binary(bridge, rudp, mute_hex(listed_ps5, listed_ps5, 0x5eac, 1, true));
+  const std::array other_message{
+      std::byte{0x01}, std::byte{0x00}, std::byte{0x00}, std::byte{0x00},
+      std::byte{0x03}, std::byte{0x00}, std::byte{0x00}, std::byte{0x00}};
+  std::string other;
+  libchiaking::text::append_hex(
+      other, libchiaking::net::transport::rudp::ChannelFrameCodec::data(
+                 0x5ead, other_message));
+  push_binary(bridge, rudp, other);
+  ASSERT_TRUE(bridge_rig.barrier());
+
+  EXPECT_TRUE(log.contains(
+      "[PARTY] probe: frame type 0x5070 on channel 7 from member ...42, 12 "
+      "bytes: 01 00 08 00 80 08 00 07 50 70 5e ac"));
+  EXPECT_TRUE(log.contains(
+      "[PARTY] probe: mute message from member ...42 by member ...42 about "
+      "member ...42, muted, sequence 1"));
+  EXPECT_TRUE(
+      log.contains("[PARTY] probe: data message from member ...42 "
+                   "that is no mute ("));
+  EXPECT_TRUE(log.contains(", 8 bytes: 01 00 00 00 03 00 00 00"));
+  EXPECT_FALSE(bridge_rig.host().muted_you);
+  bridge_rig.leave();
+}
+
+TEST(PartyVoiceVisit, LogsWhichPublishedPropertiesAMemberChanged) {
+  Rig rig;
+  auto visit = rig.visit();
+  ASSERT_TRUE(visit->start());
+  ASSERT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::live));
+  const auto reads = rig.http.count("?view=v3");
+  rig.answer(
+      "GET", std::string{sessions} + "?view=v3",
+      {Reply{
+          200,
+          R"({"v2PartySessions":[{"sessionId":"party-1","members":[)"
+          R"({"accountId":"1234567890123456789","platform":"MOBILE_APP","onlineId":"player"},)"
+          R"({"accountId":"42","platform":"PS5","onlineId":"host","customData4":")" +
+              member_data(
+                  R"(["","","1","0","6.2.0","1","0","0","b-1\np-ps5",""])") +
+              R"("}],"bridges":[{"bridgeId":"b-1","bridgeToken":"tok"}]}]})"}});
+  rig.inbox.push(party_event("psn:sessionManager:sys:v2:ps:members:updated"));
+  ASSERT_TRUE(eventually(rig.signed_in.threading, rig.signed_in.steady,
+                         [&] { return rig.http.count("?view=v3") > reads; }));
+  EXPECT_TRUE(eventually(rig.signed_in.threading, rig.signed_in.steady, [&] {
+    return rig.log.contains(
+        "[PARTY] probe: member ...42 changed customData4: microphone_muted "
+        "(now 1)");
+  }));
+  EXPECT_TRUE(rig.log.contains(
+      "[PARTY] probe: push psn:sessionManager:sys:v2:ps:members:updated, "));
+  rig.inbox.push(party_event("psn:sessionManager:sys:v2:other:updated"));
+  EXPECT_TRUE(eventually(rig.signed_in.threading, rig.signed_in.steady, [&] {
+    return rig.log.contains(
+        "[PARTY] probe: push psn:sessionManager:sys:v2:other:updated, ");
+  }));
+  EXPECT_TRUE(rig.log.contains(" bytes, not acted on"));
+  visit->leave();
+  EXPECT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::left));
+}
+
 TEST(PartyVoiceVisit, KeepsAMutedMemberMutedOnANewDirectLink) {
   DirectRig direct_rig;
   direct_rig.start();

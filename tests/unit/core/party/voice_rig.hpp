@@ -433,6 +433,30 @@ class FakePeers final : public pf::PeerConnectionProvider {
   std::vector<std::shared_ptr<std::atomic<bool>>> gone_;
 };
 
+class LockedLog final : public pf::DiagnosticsProvider {
+ public:
+  explicit LockedLog(pf::ThreadingProvider& threading) : mutex_(threading) {}
+
+  void write(pf::LogRecord record) noexcept override {
+    try {
+      pf::Lock lock{mutex_};
+      lines_.emplace_back(record.message);
+    } catch (...) {
+    }
+  }
+
+  auto contains(std::string_view needle) -> bool {
+    pf::Lock lock{mutex_};
+    return std::ranges::any_of(lines_, [needle](const std::string& line) {
+      return line.find(needle) != std::string::npos;
+    });
+  }
+
+ private:
+  pf::Mutex mutex_;
+  std::vector<std::string> lines_;
+};
+
 class Recorder final : public VoiceChatListener {
  public:
   Recorder(pf::ThreadingProvider& threading, const pf::ClockProvider& clock)
@@ -607,6 +631,7 @@ struct Rig {
   FakePush push{inbox};
   FakePeers peers{signed_in.threading, signed_in.steady};
   Recorder recorder{signed_in.threading, signed_in.steady};
+  LockedLog log{signed_in.threading};
   std::shared_ptr<libchiaking::users::PsUser> user;
   libchiaking::party::direct_link::Timings timings{.offer_wait =
                                                        std::chrono::hours{1}};
@@ -621,7 +646,7 @@ struct Rig {
                                   .threading = signed_in.threading,
                                   .clock = signed_in.steady,
                                   .random = signed_in.random,
-                                  .log = nullptr,
+                                  .log = &log,
                                   .direct_timings = timings,
                                   .push_wait = push_wait,
                                   .options = options};

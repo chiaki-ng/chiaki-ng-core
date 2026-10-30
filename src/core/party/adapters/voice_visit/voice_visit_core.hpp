@@ -129,6 +129,8 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
   static constexpr std::chrono::milliseconds voice_idle{1000};
   /// @brief How long a member shows as talking after a loud frame.
   static constexpr std::chrono::milliseconds talking_hold{400};
+  /// @brief Bytes of a message a probe line shows.
+  static constexpr std::size_t probe_bytes = 24;
   /// @brief The RTP payload type of the user's direct offers.
   static constexpr std::uint8_t direct_payload_type = 96;
   /// @brief The Opus clock rate of the user's direct offers.
@@ -244,6 +246,9 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
     std::string online_id;
     /// @brief Their published properties.
     psn::party::MemberData data;
+    /// @brief Their `customData4` as last read, so a change in an entry
+    /// MemberData does not keep can still be noticed.
+    std::string custom_data4;
     /// @brief Their party peer id, once their user table arrived.
     std::string peer_id;
     /// @brief Their signalling version from their user table.
@@ -369,7 +374,8 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
   /// @brief The visit thread's body.
   void run();
   /// @brief Queues a notification of the visit's party for the visit
-  /// thread; called on the push channel's thread.
+  /// thread; called on the push channel's thread. One of a kind the visit
+  /// does not act on is written to the debug log.
   ///
   /// @param push The notification.
   void on_push(const psn::rest::Notification& push) override;
@@ -490,7 +496,8 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
   void handle_user_table(const psn::party::UserTable& table);
   /// @brief Handles a member's message in a data frame: a mute message
   /// about the user from the member the channel leads to, newer than the
-  /// last one taken from them, changes whether they muted the user.
+  /// last one taken from them, changes whether they muted the user. Any
+  /// other message is written to the debug log.
   ///
   /// @param message The frame's payload after its counter.
   /// @param account_id The member the channel leads to; zero while unknown.
@@ -593,7 +600,8 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
       -> RudpChannel&;
   /// @brief Answers an RUDP packet on a member channel, hands on a data
   /// frame's message and, once the exchange is established, tells the
-  /// member whether the user muted them.
+  /// member whether the user muted them. A frame of a type
+  /// ChannelFrameCodec does not know is written to the debug log.
   ///
   /// @param connection The connection the channel is on.
   /// @param channels The connection's exchanges.
@@ -709,6 +717,25 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
   ///
   /// @param text The line.
   void note(const std::string& text) const;
+  /// @brief Writes a debug line about traffic the visit does not act on, so
+  /// a capture can show what a member sent.
+  ///
+  /// @param text The line.
+  void probe(const std::string& text) const;
+  /// @brief The start of a message for a probe line.
+  ///
+  /// @param bytes The message.
+  /// @return Its first probe_bytes bytes in hex, one space between bytes.
+  static auto hex_prefix(std::span<const std::byte> bytes) -> std::string;
+  /// @brief Names the properties that differ between two readings of a
+  /// member's `customData4`.
+  ///
+  /// @param before The earlier reading.
+  /// @param after The later reading.
+  /// @return The changed fields' names, separated by commas; empty when
+  ///     none differ.
+  static auto data_changes(const psn::party::MemberData& before,
+                           const psn::party::MemberData& after) -> std::string;
   /// @brief Fills a buffer with random bytes.
   ///
   /// @param bytes The buffer.

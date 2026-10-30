@@ -84,6 +84,11 @@ class ChannelFrameCodec {
   ///     and a counter or does not start with `01 00`.
   [[nodiscard]] static auto decode(std::span<const std::byte> packet)
       -> std::optional<ChannelFrame>;
+  /// @brief Tells whether ChannelFrameType names a frame type.
+  ///
+  /// @param type A decoded frame's type.
+  /// @return True for the types ChannelFrameType lists.
+  [[nodiscard]] static auto known(std::uint16_t type) noexcept -> bool;
 
   /// @brief Writes an init.
   ///
@@ -154,6 +159,13 @@ class ChannelFrameCodec {
   static constexpr std::uint16_t length_flag = 0x8000;
   /// @brief The two bytes between the frame's length and its type.
   static constexpr std::uint16_t frame_marker = 0x0007;
+  /// @brief Every type ChannelFrameType names.
+  static constexpr std::array known_types{
+      ChannelFrameType::init,          ChannelFrameType::init_reply,
+      ChannelFrameType::ack,           ChannelFrameType::keepalive,
+      ChannelFrameType::keepalive_ack, ChannelFrameType::data,
+      ChannelFrameType::data_ack,
+  };
 
   /// @brief Writes one frame in a packet.
   ///

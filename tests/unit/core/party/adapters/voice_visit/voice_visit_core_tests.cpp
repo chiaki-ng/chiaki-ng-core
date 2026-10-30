@@ -1322,6 +1322,8 @@ TEST(PartyVoiceVisit, LogsWhichPublishedPropertiesAMemberChanged) {
   auto visit = rig.visit();
   ASSERT_TRUE(visit->start());
   ASSERT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::live));
+  ASSERT_TRUE(eventually(rig.signed_in.threading, rig.signed_in.steady,
+                         [&] { return rig.http.count("?view=v3") >= 2; }));
   const auto reads = rig.http.count("?view=v3");
   rig.answer(
       "GET", std::string{sessions} + "?view=v3",
@@ -1341,8 +1343,10 @@ TEST(PartyVoiceVisit, LogsWhichPublishedPropertiesAMemberChanged) {
         "[PARTY] probe: member ...42 changed customData4: microphone_muted "
         "(now 1)");
   }));
-  EXPECT_TRUE(rig.log.contains(
-      "[PARTY] probe: push psn:sessionManager:sys:v2:ps:members:updated, "));
+  EXPECT_TRUE(eventually(rig.signed_in.threading, rig.signed_in.steady, [&] {
+    return rig.log.contains(
+        "[PARTY] probe: push psn:sessionManager:sys:v2:ps:members:updated, ");
+  }));
   rig.inbox.push(party_event("psn:sessionManager:sys:v2:other:updated"));
   EXPECT_TRUE(eventually(rig.signed_in.threading, rig.signed_in.steady, [&] {
     return rig.log.contains(

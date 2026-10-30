@@ -7,7 +7,7 @@
 namespace libchiaking::users {
 
 ConsoleCalls::ConsoleCalls(PsUser& user) noexcept
-    : user_(PsUser::Core::of(user)) {}
+    : user_(PsUser::Core::of(user)), owner_(user) {}
 
 auto ConsoleCalls::played_titles(net::http::Client& http, std::size_t offset,
                                  std::size_t maximum_response_bytes)
@@ -304,6 +304,12 @@ auto ConsoleCalls::consoles_page(net::http::Client& http, std::size_t offset,
   user_.distrust_remote_play_access(*token);
   return unexpected(Unanswered{Reason::remote_play_access_missing,
                                page.error().http_status()});
+}
+
+auto ConsoleCalls::listen_for_pushes(platform::WebSocketProvider& websocket,
+                                     PushChannel::Listener& listener)
+    -> Expected<PushChannel::Subscription, PushChannel::Refusal> {
+  return PushChannel::subscribe(owner_, websocket, listener);
 }
 
 }  // namespace libchiaking::users

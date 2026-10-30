@@ -114,7 +114,8 @@ auto PushAlerts::run(users::PsUser& user, AlertWatcher& watcher,
     if (invitation.kind == GameInvitation::Kind::game)
       known.insert(invitation.session_id);
   Inbox inbox{threading_, clock_};
-  auto subscription = users::PushChannel::subscribe(user, websocket_, inbox);
+  auto subscription =
+      users::ConsoleCalls{user}.listen_for_pushes(websocket_, inbox);
   if (!subscription) {
     note("[ALERTS] watch ended: the push channel cannot be listened on");
     return unexpected(

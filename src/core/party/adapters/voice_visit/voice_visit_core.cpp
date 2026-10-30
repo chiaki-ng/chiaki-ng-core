@@ -1,6 +1,7 @@
 #include "src/core/party/adapters/voice_visit/voice_visit_core.hpp"
 
 #include "libchiaking/platform/diagnostics/provider.hpp"
+#include "src/core/net/transport/http/status.hpp"
 #include "src/core/party/model/audio_level.hpp"
 #include "src/core/psn/party/member_channels.hpp"
 #include "src/core/psn/party/member_presence.hpp"
@@ -67,7 +68,7 @@ auto VoiceChat::Core::start() -> bool {
   if (!random(random_id)) return false;
   own_.emplace(party_wire::Signalling::peer_id(random_id));
   auto subscribed =
-      users::PushChannel::subscribe(ports_.user, ports_.websocket, *this);
+      users::PartyCalls{ports_.user}.listen_for_pushes(ports_.websocket, *this);
   if (!subscribed) {
     note("push channel refused, error " +
          std::to_string(static_cast<int>(subscribed.error())));
@@ -227,8 +228,10 @@ void VoiceChat::Core::on_news(const users::PushChannel::News& news) {
   switch (news.kind) {
     case Kind::dropped:
       note("push connection dropped");
+      push_closed();
       return;
     case Kind::open_failed:
+      push_closed();
       return;
     case Kind::opened:
     case Kind::reopened:
@@ -242,6 +245,11 @@ void VoiceChat::Core::on_news(const users::PushChannel::News& news) {
       commands_.emplace_back(CatchUpCommand{});
   }
   ready_.notify_all();
+}
+
+void VoiceChat::Core::push_closed() {
+  const platform::Lock lock{mutex_};
+  if (push_state_ == PushWait::open) push_state_ = PushWait::waiting;
 }
 
 template <class Event>
@@ -404,11 +412,12 @@ void VoiceChat::Core::read_party() {
       users::PartyCalls{ports_.user}.party_read(client, party_id_, language_);
   const bool live = lifecycle_.state() == lifecycle::Step::live;
   if (!read) {
-    const auto http_status = read.error().http_status;
-    note("party unreadable, HTTP " + std::to_string(http_status));
+    const net::HttpStatus http_status{read.error().http_status};
+    note("party unreadable, HTTP " + std::to_string(http_status.code()));
     if (lifecycle_.state() == lifecycle::Step::reading)
       fail(lifecycle::Error::party_unreadable);
-    else if (live && (http_status == 403 || http_status == 404))
+    else if (live && (http_status == net::HttpStatus::forbidden ||
+                      http_status == net::HttpStatus::not_found))
       feed(lifecycle::Removed{attempt});
     return;
   }

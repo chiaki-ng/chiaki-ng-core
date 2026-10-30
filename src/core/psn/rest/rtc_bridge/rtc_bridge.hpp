@@ -33,14 +33,13 @@ struct BridgeSeatOffer {
   psn::party::BridgeOffer offer;
 };
 
-/// @brief Talks to the voice bridge service, signed with the app token as the
-/// mobile app signs it.
+/// @brief Talks to the voice bridge service, signed with the app token.
 ///
-/// The service's base URL comes from base_url(). Every request sends `X-PSN-RTC-TITLE-ID`; taking a
-/// seat also sends the bridge's `X-PSN-BRIDGE-TOKEN`, and
-/// answering and leaving do not. Holds a
-/// reference to the HTTP client, which must outlive it, and the token. Each
-/// call blocks for one round trip. Not for concurrent use.
+/// The service's base URL comes from base_url(). Every request sends
+/// `X-PSN-RTC-TITLE-ID`; taking a seat also sends the bridge's
+/// `X-PSN-BRIDGE-TOKEN`, and answering and leaving do not. Holds a reference to
+/// the HTTP client, which must outlive it, and the token. Each call blocks for
+/// one round trip. Not for concurrent use.
 class RtcBridge {
  public:
   /// @brief The failure of base_url(), which sends nothing and never

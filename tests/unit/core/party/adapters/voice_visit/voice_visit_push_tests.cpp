@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <string>
@@ -260,6 +261,34 @@ TEST(PartyVoicePush, ReadsThePartyAgainWhenThePushConnectionOpensAgain) {
                          [&] { return rig.http.count("?view=v3") > reads; }));
   EXPECT_EQ(rig.recorder.last().stage, VoiceChatStage::live);
   EXPECT_TRUE(rig.http.bodies_of("DELETE", "").empty());
+}
+
+TEST(PartyVoicePush, JoinsAgainOnlyOnceADroppedPushConnectionHasOpenedAgain) {
+  Rig rig;
+  rig.push_wait = std::chrono::hours{1};
+  auto visit = rig.visit();
+  ASSERT_TRUE(visit->start());
+  ASSERT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::live));
+  auto& bridge = *rig.peers.at(0);
+  const auto wait = [&](auto ready) {
+    return eventually(rig.signed_in.threading, rig.signed_in.steady, ready);
+  };
+  ASSERT_TRUE(wait([&] {
+    const auto labels = bridge.labels_copy();
+    return std::ranges::count(labels, "p-ps5_1") == 1;
+  }));
+  rig.push.enabled = false;
+  rig.inbox.drop();
+  ASSERT_TRUE(wait([&] { return rig.push.connects.load() >= 2; }));
+  rig.answer("GET", std::string{sessions} + "?view=v3",
+             {Reply{404, "{}"}, party_reply(true)});
+  const auto reads = rig.http.count("?view=v3");
+  bridge.push_all({pf::PeerChannelClosed{.stream = 5}});
+  ASSERT_TRUE(wait([&] { return rig.http.count("?view=v3") > reads; }));
+  EXPECT_FALSE(wait([&] { return rig.http.requests_to(members_url) >= 2; }));
+  rig.push.enabled = true;
+  EXPECT_TRUE(wait([&] { return rig.http.requests_to(members_url) >= 2; }));
+  EXPECT_EQ(rig.recorder.last().stage, VoiceChatStage::live);
 }
 
 }  // namespace

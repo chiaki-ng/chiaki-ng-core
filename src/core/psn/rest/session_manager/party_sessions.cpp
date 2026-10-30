@@ -108,7 +108,7 @@ struct PartySessions::MessageBody {
 struct PartySessions::ReadReply {
   struct Member {
     using keys = ps::CamelCaseKeys;
-    ps::Tolerant<std::string> account_id;
+    ps::DecimalText account_id;
     ps::Tolerant<std::string> platform;
     ps::Tolerant<std::string> online_id;
     ps::Tolerant<bool> voice_chat_activated;
@@ -224,9 +224,10 @@ auto PartySessions::create(std::string_view push_context,
   auto sent =
       CreateError::checked(client_.send(std::move(request)), token_.view());
   if (!sent) return unexpected(CreateError{sent.error()});
-  const auto reply = CreateError::reply_of<CreateReply>(*sent);
+  auto reply = CreateError::reply_of<CreateReply>(*sent);
+  if (!reply) return unexpected(std::move(reply.error()));
   std::string_view party;
-  if (reply && reply->v2_party_sessions && !reply->v2_party_sessions->empty() &&
+  if (reply->v2_party_sessions && !reply->v2_party_sessions->empty() &&
       reply->v2_party_sessions->front() &&
       reply->v2_party_sessions->front()->session_id)
     party = text::trim(*reply->v2_party_sessions->front()->session_id);
@@ -275,9 +276,9 @@ auto PartySessions::read_view(std::string_view party_id,
     PartySessionSnapshot snapshot;
     if (session->members)
       for (auto& member : *session->members) {
-        if (!member || !member->account_id || !member->platform) continue;
+        if (!member || !member->platform) continue;
         const auto account =
-            text::parse_integer<std::uint64_t>(text::trim(*member->account_id));
+            text::parse_integer<std::uint64_t>(member->account_id.trimmed());
         const auto platform = platform_number(text::trim(*member->platform));
         if (!account || !platform) continue;
         snapshot.members.push_back(PartySessionMember{

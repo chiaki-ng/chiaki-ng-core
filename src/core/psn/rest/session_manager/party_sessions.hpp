@@ -65,7 +65,7 @@ struct PartySessionSnapshot {
 };
 
 /// @brief Joins, reads and leaves a party and messages its members, signed
-/// with the app token as the mobile app signs them.
+/// with the app token.
 ///
 /// Holds a reference to the HTTP client, which must outlive it, and the token.
 /// Each call blocks for one round trip. Not for concurrent use.

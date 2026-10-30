@@ -30,7 +30,7 @@
 #include "src/core/psn/rest/push/push.hpp"
 #include "src/core/psn/rest/rtc_bridge/rtc_bridge.hpp"
 #include "src/core/psn/rest/session_manager/party_sessions.hpp"
-#include "src/core/users/adapters/push_channel.hpp"
+#include "src/core/users/ports/party_calls.hpp"
 #include "src/core/utils/containers/bounded_queue.hpp"
 
 #include <array>
@@ -221,7 +221,8 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
 
   /// @brief Where the account's push connection stands for the visit.
   enum class PushWait : std::uint8_t {
-    /// @brief Not open yet; the join waits.
+    /// @brief Not open yet, or closed again after it was open; a join or
+    /// rejoin waits.
     waiting,
     /// @brief Open; pushes reach the visit.
     open,
@@ -368,11 +369,16 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
   /// @param push The notification.
   void on_push(const psn::rest::Notification& push) override;
   /// @brief Marks the push connection open, and queues a catch-up when it
-  /// opened again or only after the party was joined without it; called on
-  /// the push channel's thread.
+  /// opened again or only after the party was joined without it; marks it
+  /// closed when it dropped or failed to open. Called on the push channel's
+  /// thread, or on the visit's own while it subscribes.
   ///
   /// @param news What happened to the connection.
   void on_news(const users::PushChannel::News& news) override;
+  /// @brief Makes the next join or rejoin wait for the push connection again
+  /// after it was open, so no membership is made while it is down; a visit
+  /// that already went ahead without it does not wait again.
+  void push_closed();
   /// @brief Carries out queued lifecycle effects until none are left.
   void drive();
   /// @brief Feeds an event to the machine and refreshes the status.

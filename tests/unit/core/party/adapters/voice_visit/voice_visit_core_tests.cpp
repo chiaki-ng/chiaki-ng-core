@@ -90,6 +90,25 @@ TEST(PartyVoiceVisit, ARefusedJoinFailsAndLeavesNothingBehind) {
   EXPECT_EQ(rig.peers.connection, nullptr);
 }
 
+TEST(PartyVoiceVisit, ARefusedJoinLeavesTheAppTokenForTheNextJoin) {
+  Rig rig;
+  rig.fake.rules.erase(rig.fake.rules.begin());
+  rig.fake.on("POST", std::string{sessions} + "/party-1/members",
+              {Reply{403, R"({"error":{"code":2281}})"}});
+  auto first = rig.visit();
+  ASSERT_TRUE(first->start());
+  ASSERT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::failed));
+  EXPECT_EQ(rig.http.requests_to(std::string{sessions} + "/party-1/members"),
+            1);
+  first.reset();
+  auto second = rig.visit();
+  ASSERT_TRUE(second->start());
+  EXPECT_TRUE(eventually(rig.signed_in.threading, rig.signed_in.steady, [&] {
+    return rig.http.requests_to(std::string{sessions} + "/party-1/members") ==
+           2;
+  }));
+}
+
 TEST(PartyVoiceVisit, StartsANewPartyAndTalksAsItsFirstMember) {
   Rig rig;
   rig.accept_new_party();

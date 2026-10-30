@@ -8,6 +8,7 @@
 #include "src/core/psn/party/session_message.hpp"
 #include "src/core/psn/rest/rtc_bridge/rtc_bridge.hpp"
 #include "src/core/psn/rest/session_manager/party_sessions.hpp"
+#include "src/core/users/adapters/push_channel.hpp"
 
 #include <libchiaking/detail/users/ps_user.hpp>
 
@@ -24,8 +25,10 @@ class AuthorisedRequest;
 /// bridge's seats.
 ///
 /// Every call is signed with the app token, restored first and renewed once
-/// if PS refuses it. A user that is off PSN is answered at once and nothing is
-/// sent.
+/// if PS answers 401. A 403 refuses the request, such as a read of a party the
+/// user was taken out of, not the token: it is answered as
+/// Unanswered::Reason::rejected and the token is left alone. A user that is off
+/// PSN is answered at once and nothing is sent.
 ///
 /// The object is a short-lived view: it only refers to the user's core, holds
 /// no state of its own, and is made afresh wherever a call is needed. It must
@@ -51,6 +54,7 @@ class PartyCalls {
   /// @return The platform PSN recorded for the user, empty when the reply
   ///     names none.
   /// @retval Unanswered::Reason::signed_out The user is off PSN.
+  /// @retval Unanswered::Reason::rejected PS answered 403.
   /// @retval Unanswered::Reason Any failure of the renewal or the request.
   [[nodiscard]] auto party_join(net::http::Client& http,
                                 std::string_view party_id,
@@ -217,6 +221,20 @@ class PartyCalls {
                                        std::string_view peer_id)
       -> Expected<void, Unanswered>;
 
+  /// @brief Listens for the user's pushes, such as the party's events and its
+  /// members' packets, on the account's one push channel, which every other
+  /// listener of the user shares; see PushChannel::subscribe.
+  ///
+  /// @param websocket Opens the channel when nothing else holds it open; must
+  ///     outlive the subscription.
+  /// @param listener Told of every push and every change of the channel; must
+  ///     outlive the subscription.
+  /// @return The subscription, which stops listening when it ends.
+  /// @retval PushChannel::Refusal As PushChannel::subscribe().
+  [[nodiscard]] auto listen_for_pushes(platform::WebSocketProvider& websocket,
+                                       PushChannel::Listener& listener)
+      -> Expected<PushChannel::Subscription, PushChannel::Refusal>;
+
  private:
   /// @brief Opens the shared request helpers on this user.
   ///
@@ -225,6 +243,8 @@ class PartyCalls {
 
   /// @brief The user the calls are made for.
   PsUser::Core& user_;
+  /// @brief The same user, as the push channel takes it.
+  PsUser& owner_;
 };
 
 }  // namespace libchiaking::users

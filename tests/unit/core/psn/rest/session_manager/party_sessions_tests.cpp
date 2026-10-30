@@ -99,7 +99,7 @@ TEST_F(PartySessionsRest, ReadsMembersAndBridge) {
                 {"sessionId":"other","members":[]},
                 {"sessionId":"party-1","members":[
                   {"accountId":"42","platform":"PS5","onlineId":"host","voiceChatActivated":true,"customData4":"abc"},
-                  {"accountId":"1234567890123456789","platform":"MOBILE_APP"},
+                  {"accountId":1234567890123456789,"platform":"MOBILE_APP"},
                   {"accountId":"x","platform":"PS5"}],
                  "bridges":[{"bridgeId":"b-1","bridgeToken":"t-1"}]}]})"}});
   const auto snapshot = sessions.read(party, "en-GB");

@@ -1002,7 +1002,9 @@ void VoiceChat::Core::handle(Command command) {
       if (muted_) microphone_.clear();
     }
     data_.microphone_muted = mute->muted;
-    if (joined_) static_cast<void>(publish_member_data());
+    const bool published = !joined_ || publish_member_data();
+    note(std::string{mute->muted ? "microphone muted" : "microphone unmuted"} +
+         (published ? "" : ", but the party did not take the change"));
     refresh_status();
     return;
   }

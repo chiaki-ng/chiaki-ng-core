@@ -152,6 +152,19 @@ TEST_F(PartySessionsRest, PublishesBridgesAndNoticesARival) {
   EXPECT_FALSE(sessions.publish_bridge(party, bridge, "en-GB"));
 }
 
+TEST_F(PartySessionsRest, TakesABridgeOffThePartyEvenWhenItIsAlreadyOff) {
+  rig.fake.on("DELETE", std::string{base} + "/party-1/bridges/b-2",
+              {Reply{204, ""}, Reply{404, "{}"}, Reply{500, "{}"}});
+  EXPECT_TRUE(sessions.remove_bridge(party, "b-2", "en-GB"));
+  ASSERT_EQ(rig.fake.seen.size(), 1U);
+  EXPECT_TRUE(rig.fake.seen.at(0).body.empty());
+  EXPECT_TRUE(sessions.remove_bridge(party, "b-2", "en-GB"));
+  EXPECT_FALSE(sessions.remove_bridge(party, "b-2", "en-GB"));
+  EXPECT_FALSE(sessions.remove_bridge(party, "bad/id", "en-GB"));
+  EXPECT_FALSE(sessions.remove_bridge("bad/id", "b-2", "en-GB"));
+  EXPECT_EQ(rig.fake.seen.size(), 3U);
+}
+
 TEST_F(PartySessionsRest, SendsAndReadsPackets) {
   rig.fake.on("POST", std::string{base} + "/party-1/customMessage",
               {Reply{204, ""}});

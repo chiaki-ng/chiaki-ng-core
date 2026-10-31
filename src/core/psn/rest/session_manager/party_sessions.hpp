@@ -209,6 +209,25 @@ class PartySessions {
                                     std::string_view language)
       -> Expected<BridgePublication, SendError>;
 
+  /// @brief Takes a bridge off the party, as when it is gone or its last
+  /// seat is given back.
+  ///
+  /// DELETE `<session manager>/v2/partySessions/<party>/bridges/<bridge>`.
+  /// Only a member may send it, so it goes before the leave.
+  ///
+  /// @param party_id The party.
+  /// @param bridge_id The bridge.
+  /// @param language The locale to send.
+  /// @return Nothing once the party no longer lists the bridge, or it never
+  ///     did (404).
+  /// @retval bad_request::InvalidMessage The party id or the bridge id is
+  ///     not path safe.
+  /// @retval Error A transport failure or another error status.
+  [[nodiscard]] auto remove_bridge(std::string_view party_id,
+                                   std::string_view bridge_id,
+                                   std::string_view language)
+      -> Expected<void, SendError>;
+
   /// @brief Sends members a party core packet.
   ///
   /// POST `<session manager>/v2/partySessions/<party>/customMessage` with
@@ -315,6 +334,11 @@ class PartySessions {
   static constexpr net::http::Endpoint bridge_endpoint{
       .label = "psn.session_manager.party_bridge",
       .method = net::http::Method::post,
+  };
+  /// @brief The bridge removal.
+  static constexpr net::http::Endpoint bridge_removal_endpoint{
+      .label = "psn.session_manager.party_bridge_removal",
+      .method = net::http::Method::delete_,
   };
   /// @brief The custom message.
   static constexpr net::http::Endpoint message_endpoint{

@@ -127,6 +127,19 @@ class PartyCalls {
       net::http::Client& http, std::string_view party_id,
       const psn::rest::PartySessionBridge& bridge, std::string_view language)
       -> Expected<psn::rest::BridgePublication, Unanswered>;
+  /// @brief Takes a bridge off a party.
+  ///
+  /// @param http The client the requests are sent through.
+  /// @param party_id The party.
+  /// @param bridge_id The bridge.
+  /// @param language The locale to send.
+  /// @return Nothing once the party no longer lists the bridge.
+  /// @retval Unanswered The failures party_join() lists.
+  [[nodiscard]] auto party_remove_bridge(net::http::Client& http,
+                                         std::string_view party_id,
+                                         std::string_view bridge_id,
+                                         std::string_view language)
+      -> Expected<void, Unanswered>;
   /// @brief Sends party members a party core packet.
   ///
   /// @param http The client the requests are sent through.

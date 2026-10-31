@@ -327,6 +327,8 @@ void VoiceChat::Core::drive() {
             create_bridge();
           else if constexpr (std::is_same_v<Step, lifecycle::PublishBridge>)
             publish_bridge();
+          else if constexpr (std::is_same_v<Step, lifecycle::RemoveBridge>)
+            remove_gone_bridge();
           else if constexpr (std::is_same_v<Step, lifecycle::TakeSeat>)
             take_seat();
           else if constexpr (std::is_same_v<Step, lifecycle::AnswerOffer>)
@@ -658,6 +660,20 @@ void VoiceChat::Core::publish_bridge() {
   feed(lifecycle::BridgePublished{attempt});
 }
 
+void VoiceChat::Core::remove_gone_bridge() {
+  net::http::Client client{ports_.http, ports_.clock, stop_.token(),
+                           ports_.log};
+  if (!users::PartyCalls{ports_.user}.party_remove_bridge(
+          client, party_id_, bridge_->bridge_id, language_)) {
+    note("the party's bridge is gone and could not be taken off the party");
+    fail(lifecycle::Error::bridge_refused);
+    return;
+  }
+  note("the party's bridge was gone, creating a new one");
+  bridge_.reset();
+  feed(lifecycle::BridgeRemoved{attempt});
+}
+
 void VoiceChat::Core::take_seat() {
   net::http::Client client{ports_.http, ports_.clock, stop_.token(),
                            ports_.log};
@@ -673,7 +689,11 @@ void VoiceChat::Core::take_seat() {
   auto seat = calls.bridge_take_seat(client, *base_url_, *bridge_);
   if (!seat) {
     note("no seat, HTTP " + std::to_string(seat.error().http_status));
-    fail(lifecycle::Error::bridge_refused);
+    if (net::HttpStatus{seat.error().http_status} ==
+        net::HttpStatus::not_found)
+      feed(lifecycle::SeatGone{attempt});
+    else
+      fail(lifecycle::Error::bridge_refused);
     return;
   }
   seat_ = std::move(*seat);
@@ -959,12 +979,20 @@ void VoiceChat::Core::clean_up() {
   connection_.reset();
   bool success = true;
   users::PartyCalls calls{ports_.user};
-  if (seat_ && bridge_ && base_url_) {
+  const bool seated = seat_ && bridge_ && base_url_;
+  if (seated) {
     auto leaving = leaving_client();
     if (!calls.bridge_leave_seat(leaving, *base_url_, *bridge_, seat_->peer_id))
       success = false;
   }
   seat_.reset();
+  if (seated && joined_ && bridge_seats().all.empty()) {
+    auto leaving = leaving_client();
+    note(calls.party_remove_bridge(leaving, party_id_, bridge_->bridge_id,
+                                   language_)
+             ? "took the bridge off the party, nobody else sat on it"
+             : "taking the bridge off the party failed");
+  }
   if (joined_) {
     auto leaving = leaving_client();
     if (!calls.party_leave(leaving, party_id_, language_)) success = false;

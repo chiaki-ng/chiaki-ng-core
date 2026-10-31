@@ -106,6 +106,26 @@ auto PartyCalls::party_publish_bridge(
       AuthorisedRequest::TokenRefusal::unauthorised_only);
 }
 
+auto PartyCalls::party_remove_bridge(net::http::Client& http,
+                                     std::string_view party_id,
+                                     std::string_view bridge_id,
+                                     std::string_view language)
+    -> Expected<void, Unanswered> {
+  auto sent = request().asked_of_console_directory<bool>(
+      http,
+      [&](psn::auth::BearerToken token)
+          -> Expected<bool, psn::rest::PartySessions::SendError> {
+        auto done =
+            psn::rest::PartySessions{http, std::move(token)}.remove_bridge(
+                party_id, bridge_id, language);
+        if (!done) return unexpected(std::move(done.error()));
+        return true;
+      },
+      AuthorisedRequest::TokenRefusal::unauthorised_only);
+  if (!sent) return unexpected(sent.error());
+  return {};
+}
+
 auto PartyCalls::party_send_packet(
     net::http::Client& http, std::string_view party_id,
     std::span<const psn::party::PartyMember> recipients,

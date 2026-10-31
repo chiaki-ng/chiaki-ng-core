@@ -34,7 +34,8 @@ enum class Step : std::uint8_t {
   joining,
   /// @brief Reading the party's members and bridge.
   reading,
-  /// @brief The party has no bridge; creating one and publishing it.
+  /// @brief The party has no bridge, or its bridge is gone; creating one and
+  /// publishing it.
   creating_bridge,
   /// @brief Asking the bridge for a seat, which comes with its offer.
   seating,
@@ -99,6 +100,9 @@ struct CreatingBridgeState {};
 /// @brief Machine state behind Step::creating_bridge while the new bridge
 /// is published on the party.
 struct PublishingBridgeState {};
+/// @brief Machine state behind Step::creating_bridge while a listed bridge
+/// that is gone is taken off the party, before a new one is created.
+struct RemovingBridgeState {};
 /// @brief Machine state behind Step::seating.
 struct SeatingState {};
 /// @brief Machine state behind Step::answering.
@@ -158,6 +162,16 @@ struct BridgePublished {
 /// @brief Event: another member published a bridge first; the new one was
 /// dropped and the party must be read again.
 struct BridgeTaken {
+  /// @brief The visit the event belongs to.
+  std::uint64_t attempt_id{};
+};
+/// @brief Event: the party's bridge no longer exists, so it gave no seat.
+struct SeatGone {
+  /// @brief The visit the event belongs to.
+  std::uint64_t attempt_id{};
+};
+/// @brief Event: the bridge that was gone is off the party.
+struct BridgeRemoved {
   /// @brief The visit the event belongs to.
   std::uint64_t attempt_id{};
 };
@@ -248,6 +262,11 @@ struct PublishBridge {
   /// @brief The visit the effect belongs to.
   std::uint64_t attempt_id{};
 };
+/// @brief Effect: take the party's bridge, which is gone, off the party.
+struct RemoveBridge {
+  /// @brief The visit the effect belongs to.
+  std::uint64_t attempt_id{};
+};
 /// @brief Effect: ask the party's bridge for a seat.
 struct TakeSeat {
   /// @brief The visit the effect belongs to.
@@ -303,8 +322,8 @@ struct PublishFailed {
 /// @brief Any effect the machine can queue.
 using LifecycleEffect =
     std::variant<CreateParty, JoinParty, ReadParty, CreateBridge, PublishBridge,
-                 TakeSeat, AnswerOffer, Configure, SyncMembers, Rejoin,
-                 StartAudio, Cleanup, PublishLeft, PublishFailed>;
+                 RemoveBridge, TakeSeat, AnswerOffer, Configure, SyncMembers,
+                 Rejoin, StartAudio, Cleanup, PublishLeft, PublishFailed>;
 
 /// @brief How the visit is to end once leaving finishes.
 enum class DesiredOutcome : std::uint8_t {
@@ -336,6 +355,9 @@ struct LifecycleContext {
   std::optional<Error> error{};
   /// @brief How many times this visit joined again after being removed.
   std::size_t rejoins{};
+  /// @brief Whether this visit already replaced a listed bridge that was
+  /// gone; a second one that is gone fails the visit.
+  bool bridge_replaced{};
   /// @brief Events refused because they named another visit.
   std::size_t stale_events{};
   /// @brief Events refused because the current state does not accept them,
@@ -357,7 +379,9 @@ struct LifecycleContext {
 /// From idle, Start joins and Create starts a new party; Joined and
 /// PartyCreated read the party. PartyRead seats the user
 /// on an existing bridge or creates one; a created bridge is published, and
-/// BridgeTaken reads the party again to use the bridge that won. SeatOffered
+/// BridgeTaken reads the party again to use the bridge that won. SeatGone,
+/// once per visit, takes the gone bridge off the party and creates a new one;
+/// a second fails with Error::bridge_refused. SeatOffered
 /// answers, Answered waits for the control channel, ControlOpened configures
 /// and Configured goes live, starting the audio and syncing members.
 /// MembersChanged syncs again while live. Removed while live joins again,
@@ -393,8 +417,19 @@ struct LifecycleFsm {
     const auto seat = [](const auto& event, LifecycleContext& context) {
       context.effects.emplace_back(TakeSeat{event.attempt_id});
     };
-    const auto create = [](const PartyRead& event, LifecycleContext& context) {
+    const auto create = [](const auto& event, LifecycleContext& context) {
       context.effects.emplace_back(CreateBridge{event.attempt_id});
+    };
+    const auto remove_gone = [](const SeatGone& event,
+                                LifecycleContext& context) {
+      context.bridge_replaced = true;
+      context.effects.emplace_back(RemoveBridge{event.attempt_id});
+    };
+    const auto refuse_gone = [](const SeatGone& event,
+                                LifecycleContext& context) {
+      context.desired = DesiredOutcome::failed;
+      context.error = Error::bridge_refused;
+      context.effects.emplace_back(Cleanup{event.attempt_id});
     };
     const auto publish = [](const BridgeCreated& event,
                             LifecycleContext& context) {
@@ -466,6 +501,9 @@ struct LifecycleFsm {
     const auto unbridged = [](const PartyRead& event) {
       return !event.has_bridge;
     };
+    const auto may_replace = [](const LifecycleContext& context) {
+      return !context.bridge_replaced;
+    };
     const auto may_rejoin = [](const LifecycleContext& context) {
       return context.rejoins < LifecycleContext::most_rejoins;
     };
@@ -498,6 +536,12 @@ struct LifecycleFsm {
             state<SeatingState>,
         state<PublishingBridgeState> + event<BridgeTaken> / read =
             state<ReadingState>,
+        state<SeatingState> + event<SeatGone>[may_replace] / remove_gone =
+            state<RemovingBridgeState>,
+        state<SeatingState> + event<SeatGone> / refuse_gone =
+            state<LeavingState>,
+        state<RemovingBridgeState> + event<BridgeRemoved> / create =
+            state<CreatingBridgeState>,
         state<SeatingState> + event<SeatOffered> / answer =
             state<AnsweringState>,
         state<AnsweringState> + event<Answered> = state<ConnectingState>,
@@ -520,6 +564,7 @@ struct LifecycleFsm {
         state<ReadingState> + event<MembersChanged> / absorb,
         state<CreatingBridgeState> + event<MembersChanged> / absorb,
         state<PublishingBridgeState> + event<MembersChanged> / absorb,
+        state<RemovingBridgeState> + event<MembersChanged> / absorb,
         state<SeatingState> + event<MembersChanged> / absorb,
         state<AnsweringState> + event<MembersChanged> / absorb,
         state<ConnectingState> + event<MembersChanged> / absorb,
@@ -529,6 +574,8 @@ struct LifecycleFsm {
         state<ReadingState> + event<Leave> / leave = state<LeavingState>,
         state<CreatingBridgeState> + event<Leave> / leave = state<LeavingState>,
         state<PublishingBridgeState> + event<Leave> / leave =
+            state<LeavingState>,
+        state<RemovingBridgeState> + event<Leave> / leave =
             state<LeavingState>,
         state<SeatingState> + event<Leave> / leave = state<LeavingState>,
         state<AnsweringState> + event<Leave> / leave = state<LeavingState>,
@@ -542,6 +589,8 @@ struct LifecycleFsm {
         state<ReadingState> + event<Failed> / fail = state<LeavingState>,
         state<CreatingBridgeState> + event<Failed> / fail = state<LeavingState>,
         state<PublishingBridgeState> + event<Failed> / fail =
+            state<LeavingState>,
+        state<RemovingBridgeState> + event<Failed> / fail =
             state<LeavingState>,
         state<SeatingState> + event<Failed> / fail = state<LeavingState>,
         state<AnsweringState> + event<Failed> / fail = state<LeavingState>,
@@ -626,7 +675,8 @@ class Lifecycle {
       return Step::creating_party;
     if (machine_.is(sml::state<JoiningState>)) return Step::joining;
     if (machine_.is(sml::state<ReadingState>)) return Step::reading;
-    if (machine_.is(sml::state<CreatingBridgeState>) ||
+    if (machine_.is(sml::state<RemovingBridgeState>) ||
+        machine_.is(sml::state<CreatingBridgeState>) ||
         machine_.is(sml::state<PublishingBridgeState>))
       return Step::creating_bridge;
     if (machine_.is(sml::state<SeatingState>)) return Step::seating;

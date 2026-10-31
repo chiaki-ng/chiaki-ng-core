@@ -74,6 +74,55 @@ TEST(PartyVoiceVisit, JoinsThroughTheBridgeTalksAndLeaves) {
   EXPECT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::left));
   EXPECT_GE(rig.http.count("/v1/bridges/b-1/peers/p-me"), 2);
   EXPECT_EQ(rig.http.count("/party-1/members/1234567890123456789"), 1);
+  EXPECT_EQ(rig.http.count("/party-1/bridges/b-1"), 0);
+}
+
+TEST(PartyVoiceVisit, ReplacesAListedBridgeThatIsGoneAndTakesItsOwnOffOnLeaving) {
+  Rig rig;
+  const auto ps5_data =
+      member_data(R"(["","","1","0","6.2.0","0","0","0","",""])");
+  rig.answer(
+      "GET", std::string{sessions} + "?view=v3",
+      {Reply{200,
+             R"({"v2PartySessions":[{"sessionId":"party-1","members":[)"
+             R"({"accountId":"1234567890123456789","platform":"MOBILE_APP","onlineId":"player"},)"
+             R"({"accountId":"42","platform":"PS5","onlineId":"host","customData4":")" +
+                 ps5_data +
+                 R"("}],"bridges":[{"bridgeId":"b-old","bridgeToken":"old"}]}]})"}});
+  rig.fake.on("POST",
+              std::string{bridge_base} +
+                  "/v1/bridges/b-old/peers?allow_duid_duplication=true&g=2",
+              {Reply{404, R"({"error":{"code":2277389}})"}});
+  rig.fake.on("DELETE", std::string{sessions} + "/party-1/bridges/b-old",
+              {Reply{204, ""}});
+  rig.fake.on("POST", std::string{bridge_base} + "/v1/bridges",
+              {Reply{200, R"({"bridge":{"bridgeId":"b-1","bridgeToken":"tok"}})"}});
+  rig.fake.on("POST", std::string{sessions} + "/party-1/bridges",
+              {Reply{201, "{}"}});
+  rig.fake.on("DELETE", std::string{sessions} + "/party-1/bridges/b-1",
+              {Reply{204, ""}});
+  auto visit = rig.visit();
+  ASSERT_TRUE(visit->start());
+  ASSERT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::live));
+  EXPECT_EQ(rig.http.requests_to(std::string{sessions} +
+                                 "/party-1/bridges/b-old"),
+            1);
+  EXPECT_EQ(rig.http.body_of("POST", "/party-1/bridges"),
+            R"({"bridges":[{"bridgeId":"b-1","bridgeToken":"tok"}]})");
+  EXPECT_EQ(rig.http.count("/peers/p-me/answer"), 1);
+  visit->leave();
+  EXPECT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::left));
+  std::vector<std::string> order;
+  rig.http.locked([&](test_support::psn::FakeHttp& inner) {
+    for (const auto& seen : inner.seen)
+      if (seen.method == "DELETE") order.push_back(seen.url);
+  });
+  EXPECT_EQ(order, (std::vector<std::string>{
+                       std::string{sessions} + "/party-1/bridges/b-old",
+                       std::string{bridge_base} + "/v1/bridges/b-1/peers/p-me",
+                       std::string{sessions} + "/party-1/bridges/b-1",
+                       std::string{sessions} +
+                           "/party-1/members/1234567890123456789"}));
 }
 
 TEST(PartyVoiceVisit, ARefusedJoinFailsAndLeavesNothingBehind) {

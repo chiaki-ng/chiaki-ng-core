@@ -355,6 +355,23 @@ auto PartySessions::publish_bridge(std::string_view party_id,
   return unexpected(std::move(sent.error()));
 }
 
+auto PartySessions::remove_bridge(std::string_view party_id,
+                                  std::string_view bridge_id,
+                                  std::string_view language)
+    -> Expected<void, SendError> {
+  if (!path_safe(party_id) || !path_safe(bridge_id))
+    return unexpected(SendError{bad_request::InvalidMessage{}});
+  auto sent = send(bridge_removal_endpoint,
+                   std::string{session_manager_url} + "/" +
+                       std::string{party_id} + "/bridges/" +
+                       std::string{bridge_id},
+                   SecretBytes{}, language);
+  if (sent) return {};
+  if (net::HttpStatus{sent.error().http_status()} == net::HttpStatus::not_found)
+    return {};
+  return unexpected(std::move(sent.error()));
+}
+
 auto PartySessions::send_packet(
     std::string_view party_id,
     std::span<const psn::party::PartyMember> recipients,

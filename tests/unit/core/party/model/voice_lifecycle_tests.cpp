@@ -91,6 +91,72 @@ TEST_F(VoiceLifecycle, CreatesABridgeWhenThePartyHasNone) {
   EXPECT_EQ(machine.state(), Step::seating);
 }
 
+TEST_F(VoiceLifecycle, ReplacesAListedBridgeThatIsGoneOnce) {
+  ASSERT_TRUE(machine.process(Start{visit}));
+  static_cast<void>(take<JoinParty>(context));
+  ASSERT_TRUE(machine.process(Joined{visit}));
+  static_cast<void>(take<ReadParty>(context));
+  ASSERT_TRUE(machine.process(PartyRead{visit, true}));
+  static_cast<void>(take<TakeSeat>(context));
+  ASSERT_TRUE(machine.process(SeatGone{visit}));
+  EXPECT_EQ(take<RemoveBridge>(context).attempt_id, visit);
+  EXPECT_EQ(machine.state(), Step::creating_bridge);
+  EXPECT_TRUE(machine.process(MembersChanged{visit}));
+  EXPECT_TRUE(context.effects.empty());
+  ASSERT_TRUE(machine.process(BridgeRemoved{visit}));
+  static_cast<void>(take<CreateBridge>(context));
+  ASSERT_TRUE(machine.process(BridgeCreated{visit}));
+  static_cast<void>(take<PublishBridge>(context));
+  ASSERT_TRUE(machine.process(BridgePublished{visit}));
+  static_cast<void>(take<TakeSeat>(context));
+  EXPECT_EQ(machine.state(), Step::seating);
+  ASSERT_TRUE(machine.process(SeatOffered{visit}));
+  static_cast<void>(take<AnswerOffer>(context));
+  EXPECT_EQ(machine.state(), Step::answering);
+}
+
+TEST_F(VoiceLifecycle, ASecondBridgeThatIsGoneFails) {
+  ASSERT_TRUE(machine.process(Start{visit}));
+  static_cast<void>(take<JoinParty>(context));
+  ASSERT_TRUE(machine.process(Joined{visit}));
+  static_cast<void>(take<ReadParty>(context));
+  ASSERT_TRUE(machine.process(PartyRead{visit, true}));
+  static_cast<void>(take<TakeSeat>(context));
+  ASSERT_TRUE(machine.process(SeatGone{visit}));
+  static_cast<void>(take<RemoveBridge>(context));
+  ASSERT_TRUE(machine.process(BridgeRemoved{visit}));
+  static_cast<void>(take<CreateBridge>(context));
+  ASSERT_TRUE(machine.process(BridgeCreated{visit}));
+  static_cast<void>(take<PublishBridge>(context));
+  ASSERT_TRUE(machine.process(BridgeTaken{visit}));
+  static_cast<void>(take<ReadParty>(context));
+  ASSERT_TRUE(machine.process(PartyRead{visit, true}));
+  static_cast<void>(take<TakeSeat>(context));
+  ASSERT_TRUE(machine.process(SeatGone{visit}));
+  static_cast<void>(take<Cleanup>(context));
+  EXPECT_EQ(machine.state(), Step::leaving);
+  EXPECT_TRUE(machine.process(Closed{visit, true}));
+  EXPECT_EQ(take<PublishFailed>(context).error, Error::bridge_refused);
+  EXPECT_EQ(machine.state(), Step::failed);
+}
+
+TEST_F(VoiceLifecycle, LeavingWhileTakingAGoneBridgeOffCleansUp) {
+  ASSERT_TRUE(machine.process(Start{visit}));
+  static_cast<void>(take<JoinParty>(context));
+  ASSERT_TRUE(machine.process(Joined{visit}));
+  static_cast<void>(take<ReadParty>(context));
+  ASSERT_TRUE(machine.process(PartyRead{visit, true}));
+  static_cast<void>(take<TakeSeat>(context));
+  ASSERT_TRUE(machine.process(SeatGone{visit}));
+  static_cast<void>(take<RemoveBridge>(context));
+  EXPECT_FALSE(machine.process(SeatGone{visit}));
+  EXPECT_TRUE(machine.process(Leave{visit}));
+  static_cast<void>(take<Cleanup>(context));
+  EXPECT_FALSE(machine.process(BridgeRemoved{visit}));
+  EXPECT_TRUE(machine.process(Closed{visit, true}));
+  EXPECT_EQ(take<PublishLeft>(context).attempt_id, visit);
+}
+
 TEST_F(VoiceLifecycle, FailureCleansUpAndFails) {
   ASSERT_NO_FATAL_FAILURE(seated_live(machine, context));
   EXPECT_TRUE(machine.process(Failed{visit, Error::connection_lost}));

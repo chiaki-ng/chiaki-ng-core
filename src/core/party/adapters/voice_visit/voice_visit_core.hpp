@@ -439,7 +439,11 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
   void create_bridge();
   /// @brief Publishes the created bridge.
   void publish_bridge();
-  /// @brief Takes a seat on the bridge.
+  /// @brief Takes the party's bridge, which is gone, off the party and
+  /// forgets it, so a new one is created.
+  void remove_gone_bridge();
+  /// @brief Takes a seat on the bridge, feeding SeatGone when the bridge no
+  /// longer exists.
   void take_seat();
   /// @brief Opens the connection and answers the seat's offer, holding the
   /// bridge's candidates back until the answer is posted.

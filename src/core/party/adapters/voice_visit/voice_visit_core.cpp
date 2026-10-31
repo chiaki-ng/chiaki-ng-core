@@ -601,6 +601,7 @@ void VoiceChat::Core::forget_bridge() {
   opened_towards_.clear();
   member_streams_.clear();
   departed_seats_.clear();
+  bridge_peers_.clear();
   rudp_.clear();
   rudp_streams_.clear();
   for (auto& [account, member] : members_) member.told = false;
@@ -986,13 +987,7 @@ void VoiceChat::Core::clean_up() {
       success = false;
   }
   seat_.reset();
-  if (seated && joined_ && bridge_seats().all.empty()) {
-    auto leaving = leaving_client();
-    note(calls.party_remove_bridge(leaving, party_id_, bridge_->bridge_id,
-                                   language_)
-             ? "took the bridge off the party, nobody else sat on it"
-             : "taking the bridge off the party failed");
-  }
+  if (seated && joined_) take_bridge_off(calls);
   if (joined_) {
     auto leaving = leaving_client();
     if (!calls.party_leave(leaving, party_id_, language_)) success = false;
@@ -1000,6 +995,33 @@ void VoiceChat::Core::clean_up() {
   joined_ = false;
   note(success ? "left the party" : "leaving the party failed");
   feed(lifecycle::Closed{attempt, success});
+}
+
+void VoiceChat::Core::take_bridge_off(users::PartyCalls& calls) {
+  if (!bridge_peers_.empty()) {
+    note("the bridge still has other peers, leaving it on the party");
+    return;
+  }
+  auto leaving = leaving_client();
+  const auto read = calls.party_read(leaving, party_id_, language_);
+  if (!read) {
+    note("the party could not be read, leaving its bridge on it");
+    return;
+  }
+  if (!read->bridge || read->bridge->bridge_id != bridge_->bridge_id) return;
+  for (const auto& listed : read->members) {
+    if (listed.member == me_ || listed.custom_data4.empty()) continue;
+    const auto data = party_wire::MemberData::read(listed.custom_data4);
+    if (data && data->bridge_seat &&
+        data->bridge_seat->bridge_id == bridge_->bridge_id) {
+      note("another member sits on the bridge, leaving it on the party");
+      return;
+    }
+  }
+  note(calls.party_remove_bridge(leaving, party_id_, bridge_->bridge_id,
+                                 language_)
+           ? "took the bridge off the party, nobody else sat on it"
+           : "taking the bridge off the party failed");
 }
 
 auto VoiceChat::Core::leaving_client() const -> net::http::Client {
@@ -1293,8 +1315,17 @@ void VoiceChat::Core::handle_bridge(std::string_view text) {
   if ((bridge_event.type == "peerDeleted" ||
        bridge_event.type == "dataChannelDeleted") &&
       !bridge_event.peer_id.empty() &&
-      (!seat_ || bridge_event.peer_id != seat_->peer_id))
+      (!seat_ || bridge_event.peer_id != seat_->peer_id)) {
     departed_seats_.insert(bridge_event.peer_id);
+    bridge_peers_.erase(bridge_event.peer_id);
+  }
+  if (bridge_event.type == "peerCreated" && !bridge_event.peer_id.empty() &&
+      (!seat_ || bridge_event.peer_id != seat_->peer_id))
+    bridge_peers_.insert(bridge_event.peer_id);
+  if (bridge_event.data_channel && seat_ &&
+      bridge_event.data_channel->peer_id != seat_->peer_id &&
+      !departed_seats_.contains(bridge_event.data_channel->peer_id))
+    bridge_peers_.insert(bridge_event.data_channel->peer_id);
   if (bridge_event.data_channel && connection_ && seat_ &&
       bridge_event.data_channel->peer_id != seat_->peer_id)
     open_member_channel(*bridge_event.data_channel);

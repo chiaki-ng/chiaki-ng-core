@@ -67,7 +67,8 @@ namespace libchiaking::party {
 /// only queue commands. Destroying the object asks the visit to leave, waits up
 /// to leave_wait for it, then stops the threads; a visit stopped before it
 /// left still asks to leave its seat and the party, each call cut off after
-/// stopped_leave_wait.
+/// stopped_leave_wait; reading the party and taking an empty bridge off it
+/// share one such wait between them.
 class VoiceChat::Core final : private users::PushChannel::Listener {
  public:
   /// @brief The host's providers a visit uses. Every reference is borrowed
@@ -458,6 +459,17 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
   void sync_members();
   /// @brief Gives back everything acquired.
   void clean_up();
+  /// @brief On leaving the seat, takes the user's bridge off the party when a
+  /// fresh read of the party lists it and shows nobody else seated on it, and
+  /// the bridge announced no other peer still on it.
+  ///
+  /// The read and the removal share one leaving client, so once the visit has
+  /// been stopped they give up together after stopped_leave_wait. Any doubt,
+  /// a failed read included, leaves the bridge listed: a later join replaces
+  /// a bridge that is gone.
+  ///
+  /// @param calls The user's party calls.
+  void take_bridge_off(users::PartyCalls& calls);
   /// @brief A client for one call that leaves the seat or the party.
   ///
   /// @return A client stopped with the visit while it runs; once the visit
@@ -835,6 +847,10 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
   /// @brief Seats the bridge reported deleted, or whose channels it deleted;
   /// no channel is opened towards them again.
   std::set<std::string> departed_seats_;
+  /// @brief Other peers the bridge announced on the user's bridge and has not
+  /// reported deleted, so a member seated before their customData4 shows it
+  /// still counts on leaving.
+  std::set<std::string> bridge_peers_;
   /// @brief Whether the party is to be read again once this pass of events
   /// is handled, so several closing channels cause one read.
   bool reread_due_{};

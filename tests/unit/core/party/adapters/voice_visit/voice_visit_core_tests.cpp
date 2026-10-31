@@ -110,6 +110,14 @@ TEST(PartyVoiceVisit, ReplacesAListedBridgeThatIsGoneAndTakesItsOwnOffOnLeaving)
   EXPECT_EQ(rig.http.body_of("POST", "/party-1/bridges"),
             R"({"bridges":[{"bridgeId":"b-1","bridgeToken":"tok"}]})");
   EXPECT_EQ(rig.http.count("/peers/p-me/answer"), 1);
+  rig.answer(
+      "GET", std::string{sessions} + "?view=v3",
+      {Reply{200,
+             R"({"v2PartySessions":[{"sessionId":"party-1","members":[)"
+             R"({"accountId":"1234567890123456789","platform":"MOBILE_APP","onlineId":"player"},)"
+             R"({"accountId":"42","platform":"PS5","onlineId":"host","customData4":")" +
+                 ps5_data +
+                 R"("}],"bridges":[{"bridgeId":"b-1","bridgeToken":"tok"}]}]})"}});
   visit->leave();
   EXPECT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::left));
   std::vector<std::string> order;
@@ -123,6 +131,105 @@ TEST(PartyVoiceVisit, ReplacesAListedBridgeThatIsGoneAndTakesItsOwnOffOnLeaving)
                        std::string{sessions} + "/party-1/bridges/b-1",
                        std::string{sessions} +
                            "/party-1/members/1234567890123456789"}));
+}
+
+auto bridge_text(std::string_view text) -> pf::PeerEvent {
+  return pf::PeerChannelMessage{.stream = FakeConnection::bridge_stream,
+                                .data = FakeConnection::bytes(text)};
+}
+
+auto party_read(std::string_view ps5_slots) -> std::string {
+  return R"({"v2PartySessions":[{"sessionId":"party-1","members":[)"
+         R"({"accountId":"1234567890123456789","platform":"MOBILE_APP","onlineId":"player"},)"
+         R"({"accountId":"42","platform":"PS5","onlineId":"host","customData4":")" +
+         member_data(ps5_slots) +
+         R"("}],"bridges":[{"bridgeId":"b-1","bridgeToken":"tok"}]}]})";
+}
+
+constexpr std::string_view unseated_ps5 =
+    R"(["","","1","0","6.2.0","0","0","0","",""])";
+constexpr std::string_view seated_ps5 =
+    R"(["","","1","0","6.2.0","0","0","0","b-1\np-ps5",""])";
+
+auto requests_after_seat_leave(Rig& rig) -> std::vector<std::string> {
+  std::vector<std::string> after;
+  rig.http.locked([&](test_support::psn::FakeHttp& inner) {
+    bool left_seat = false;
+    for (const auto& seen : inner.seen) {
+      if (seen.method == "DELETE" &&
+          seen.url == std::string{bridge_base} + "/v1/bridges/b-1/peers/p-me")
+        left_seat = true;
+      if (left_seat) after.push_back(seen.method + " " + seen.url);
+    }
+  });
+  return after;
+}
+
+auto live_with_an_unseated_ps5(Rig& rig) -> std::unique_ptr<VoiceChat::Core> {
+  rig.answer("GET", std::string{sessions} + "?view=v3",
+             {Reply{200, party_read(unseated_ps5)}});
+  auto visit = rig.visit();
+  EXPECT_TRUE(visit->start());
+  EXPECT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::live));
+  return visit;
+}
+
+TEST(PartyVoiceVisit,
+     ReadsThePartyAgainOnLeavingAndStillLeavesWhenTheBridgeStaysOn) {
+  Rig rig;
+  rig.fake.on("DELETE", std::string{sessions} + "/party-1/bridges/b-1",
+              {Reply{500, "{}"}});
+  auto visit = live_with_an_unseated_ps5(rig);
+  visit->leave();
+  EXPECT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::left));
+  EXPECT_EQ(requests_after_seat_leave(rig),
+            (std::vector<std::string>{
+                "DELETE " + std::string{bridge_base} +
+                    "/v1/bridges/b-1/peers/p-me",
+                "GET " + std::string{sessions} + "?view=v3",
+                "DELETE " + std::string{sessions} + "/party-1/bridges/b-1",
+                "DELETE " + std::string{sessions} +
+                    "/party-1/members/1234567890123456789"}));
+}
+
+TEST(PartyVoiceVisit, LeavesTheBridgeOnWhenTheFreshReadShowsSomeoneOnIt) {
+  Rig rig;
+  auto visit = live_with_an_unseated_ps5(rig);
+  rig.answer("GET", std::string{sessions} + "?view=v3",
+             {Reply{200, party_read(seated_ps5)}});
+  visit->leave();
+  EXPECT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::left));
+  EXPECT_EQ(rig.http.count("/party-1/bridges/b-1"), 0);
+  EXPECT_EQ(rig.http.requests_to(std::string{sessions} +
+                                 "/party-1/members/1234567890123456789"),
+            1);
+}
+
+TEST(PartyVoiceVisit, LeavesTheBridgeOnWhenThePartyCannotBeReadOnLeaving) {
+  Rig rig;
+  auto visit = live_with_an_unseated_ps5(rig);
+  rig.answer("GET", std::string{sessions} + "?view=v3", {Reply{500, "{}"}});
+  visit->leave();
+  EXPECT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::left));
+  EXPECT_EQ(rig.http.count("/party-1/bridges/b-1"), 0);
+  EXPECT_EQ(rig.http.requests_to(std::string{sessions} +
+                                 "/party-1/members/1234567890123456789"),
+            1);
+}
+
+TEST(PartyVoiceVisit, LeavesTheBridgeOnWhileTheBridgeHasAnotherPeer) {
+  Rig rig;
+  auto visit = live_with_an_unseated_ps5(rig);
+  auto& bridge = *rig.peers.at(0);
+  const auto reads = rig.http.count("?view=v3");
+  bridge.push(bridge_text(R"({"category":"event","type":"peerCreated",)"
+                          R"("payload":{"peer":{"peerId":"p-new"}}})"));
+  ASSERT_TRUE(eventually(rig.signed_in.threading, rig.signed_in.steady,
+                         [&] { return rig.http.count("?view=v3") > reads; }));
+  visit->leave();
+  EXPECT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::left));
+  EXPECT_EQ(rig.http.count("/party-1/bridges/b-1"), 0);
+  EXPECT_EQ(requests_after_seat_leave(rig).size(), 2U);
 }
 
 TEST(PartyVoiceVisit, ARefusedJoinFailsAndLeavesNothingBehind) {
@@ -825,11 +932,6 @@ TEST(PartyVoiceVisit, NamesItselfByItsDeviceIdOnceThePartyListsIt) {
   ASSERT_FALSE(direct->labels_copy().empty());
   EXPECT_EQ(direct->labels_copy().front(), "0000000700410080cdcd_0");
   direct_rig.leave();
-}
-
-auto bridge_text(std::string_view text) -> pf::PeerEvent {
-  return pf::PeerChannelMessage{.stream = FakeConnection::bridge_stream,
-                                .data = FakeConnection::bytes(text)};
 }
 
 TEST(PartyVoiceVisit,

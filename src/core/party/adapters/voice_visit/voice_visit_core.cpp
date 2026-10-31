@@ -1067,7 +1067,6 @@ void VoiceChat::Core::handle(Command command) {
     note((member->muted ? "muted " : "unmuted ") +
          member_tag(member->account_id));
     refresh_silenced();
-    tell_member_muted(member->account_id);
     refresh_status();
     return;
   }
@@ -1411,8 +1410,6 @@ auto VoiceChat::Core::handle_rudp(platform::PeerConnection& connection,
           std::to_string(data.size()) + " bytes: " + hex_prefix(data));
   if (frame->type == std::to_underlying(rudp::ChannelFrameType::init) &&
       channel.handshake.stage() == handshake::Stage::established) {
-    channel.told_muted.reset();
-    channel.telling.reset();
     if (const auto member = members_.find(account_id); member != members_.end())
       member->second.mute_sequence = 0;
   }
@@ -1441,8 +1438,6 @@ auto VoiceChat::Core::handle_rudp(platform::PeerConnection& connection,
         static_cast<void>(channel.handshake.process(handshake::TheirDataAck{
             .acknowledged = bytes::load_be<std::uint16_t>(
                 std::span{frame->payload}.subspan(2, 2))}));
-      if (channel.telling && !channel.handshake.context().unacked)
-        channel.told_muted = std::exchange(channel.telling, std::nullopt);
       break;
     case rudp::ChannelFrameType::keepalive_ack:
       break;
@@ -1450,8 +1445,6 @@ auto VoiceChat::Core::handle_rudp(platform::PeerConnection& connection,
   send_rudp(connection, stream, channel);
   if (frame->type == std::to_underlying(rudp::ChannelFrameType::data))
     handle_member_message(std::span{frame->payload}.subspan(2), account_id);
-  if (account_id != 0)
-    tell_member_muted_on(connection, stream, channel, account_id);
   return true;
 }
 
@@ -1503,38 +1496,6 @@ auto VoiceChat::Core::member_on_stream(std::uint16_t stream) const
     if (member.data.bridge_seat && member.data.bridge_seat->peer_id == seat)
       return account;
   return 0;
-}
-
-void VoiceChat::Core::tell_member_muted(std::uint64_t account_id) {
-  if (connection_)
-    for (auto& [stream, channel] : rudp_)
-      if (member_on_stream(stream) == account_id)
-        tell_member_muted_on(*connection_, stream, channel, account_id);
-  if (const auto path = directs_.find(account_id);
-      path != directs_.end() && path->second.connection)
-    for (auto& [stream, channel] : path->second.rudp)
-      tell_member_muted_on(*path->second.connection, stream, channel,
-                           account_id);
-}
-
-void VoiceChat::Core::tell_member_muted_on(platform::PeerConnection& connection,
-                                           std::uint16_t stream,
-                                           RudpChannel& channel,
-                                           std::uint64_t account_id) {
-  const bool muted = muted_members_.contains(account_id);
-  const auto current = channel.telling ? channel.telling : channel.told_muted;
-  if (current ? *current == muted : !muted) return;
-  if (channel.handshake.stage() != handshake::Stage::established) return;
-  const auto member = members_.find(account_id);
-  if (member == members_.end()) return;
-  auto& sent = sent_messages_[account_id];
-  const auto message = party_wire::MemberMute::create(
-      me_, member->second.member, sent + 1, party_id_, muted);
-  if (!message) return;
-  if (!channel.handshake.process(handshake::OwnData{message->bytes()})) return;
-  ++sent;
-  channel.telling = muted;
-  send_rudp(connection, stream, channel);
 }
 
 void VoiceChat::Core::refresh_silenced() {
@@ -2098,14 +2059,26 @@ void VoiceChat::Core::open_answer(DirectPath& path, std::uint64_t attempt_id,
 void VoiceChat::Core::refresh_direct_senders() {
   decltype(direct_senders_) senders;
   std::set<std::string> seats;
+  std::set<std::uint64_t> sending;
   for (const auto& [account, path] : directs_) {
     if (!path.connection || !path.link.sends()) continue;
-    if (path.line) senders.emplace_back(path.connection, *path.line);
+    if (path.line) {
+      senders.emplace_back(path.connection, *path.line);
+      sending.insert(account);
+    }
     if (!path.link.carries()) continue;
     if (const auto member = members_.find(account);
         member != members_.end() && member->second.data.bridge_seat)
       seats.insert(member->second.data.bridge_seat->peer_id);
   }
+  for (const auto account : sending)
+    if (!direct_sending_.contains(account))
+      note("sending the microphone to " + member_tag(account) + " directly");
+  for (const auto account : direct_sending_)
+    if (!sending.contains(account))
+      note("no longer sending the microphone to " + member_tag(account) +
+           " directly");
+  direct_sending_ = std::move(sending);
   platform::Lock lock{audio_mutex_};
   direct_senders_ = std::move(senders);
   direct_seats_ = std::move(seats);

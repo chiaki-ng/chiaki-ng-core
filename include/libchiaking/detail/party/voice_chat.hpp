@@ -185,13 +185,14 @@ class VoiceChat {
   void set_microphone_muted(bool muted);
   /// @brief Mutes or unmutes one member for the user only: the member's
   /// audio is no longer played, through the bridge or directly, while the
-  /// other members still hear them. The member is told, so their app can
-  /// show that the user muted them.
+  /// other members still hear them. The member is not told: a member told
+  /// they were muted stops playing the user's audio and shows the user's
+  /// microphone as off, so the mute would cut both ways.
   ///
   /// Only queues the change; VoiceChatListener::on_status reports it in
   /// VoiceMember::muted_by_you. The choice lasts for the rest of the visit,
-  /// whichever way the member's audio comes, and is told again on each new
-  /// connection to them. The user's own account is ignored.
+  /// whichever way the member's audio comes. The user's own account is
+  /// ignored.
   ///
   /// @param account_id The member's PSN account id.
   /// @param muted Whether to mute them.

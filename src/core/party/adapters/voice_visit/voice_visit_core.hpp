@@ -294,13 +294,6 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
     net::transport::rudp::ChannelHandshakeId id;
     /// @brief The handshake.
     net::transport::rudp::channel_handshake::ChannelHandshake handshake;
-    /// @brief Whether the member acknowledged on this channel that the user
-    /// muted them; nothing until told either way, or after the member
-    /// started the exchange over.
-    std::optional<bool> told_muted;
-    /// @brief The mute state of the data frame sent and not yet
-    /// acknowledged on this channel, if any.
-    std::optional<bool> telling;
   };
   /// @brief RUDP exchanges on one connection, by stream.
   using RudpChannels = std::map<std::uint16_t, RudpChannel>;
@@ -524,24 +517,6 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
   /// @param stream The stream.
   /// @return The member's account id, or zero while unknown.
   auto member_on_stream(std::uint16_t stream) const -> std::uint64_t;
-  /// @brief Tells a member on each established RUDP channel to them, on the
-  /// bridge connection and directly, whether the user muted them, where the
-  /// channel was told otherwise or, while muted, not at all.
-  ///
-  /// @param account_id The member.
-  void tell_member_muted(std::uint64_t account_id);
-  /// @brief Tells a member on one RUDP channel whether the user muted them,
-  /// when the channel is established and was last told, or is being told,
-  /// otherwise or, while muted, not at all. The channel counts as told once
-  /// the member acknowledges the frame.
-  ///
-  /// @param connection The connection the channel is on.
-  /// @param stream The channel.
-  /// @param channel The exchange.
-  /// @param account_id The member.
-  void tell_member_muted_on(platform::PeerConnection& connection,
-                            std::uint16_t stream, RudpChannel& channel,
-                            std::uint64_t account_id);
   /// @brief Hands the audio thread the members the user muted and their
   /// bridge seats, whose audio is not played.
   void refresh_silenced();
@@ -865,8 +840,6 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
   psn::party::Signalling signalling_;
   /// @brief Packets sent to each member, by account id.
   std::map<std::uint64_t, std::uint32_t> sent_packets_;
-  /// @brief Messages sent to each member in data frames, by account id.
-  std::map<std::uint64_t, std::uint32_t> sent_messages_;
   /// @brief The members the user muted for the rest of the visit.
   std::set<std::uint64_t> muted_members_;
   /// @brief Joins each member's divided messages, by account id.
@@ -902,6 +875,9 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
   std::vector<std::pair<std::shared_ptr<platform::PeerConnection>,
                         platform::PeerAudioLine>>
       direct_senders_;
+  /// @brief The members in #direct_senders_, by account id, to note when one
+  /// is added or dropped. Used by the visit's thread only.
+  std::set<std::uint64_t> direct_sending_;
   /// @brief The bridge seats of members heard directly, whose bridge audio
   /// is not played. Guarded by #audio_mutex_.
   std::set<std::string> direct_seats_;

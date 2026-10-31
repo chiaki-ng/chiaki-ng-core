@@ -1676,6 +1676,7 @@ void VoiceChat::Core::play_frame() {
   bool any = false;
   const auto current = now();
   std::vector<std::string> talking;
+  std::vector<std::uint64_t> talking_directly;
   for (auto voice = voices_.begin(); voice != voices_.end();) {
     if (current - voice->second.heard > voice_idle) {
       voice = voices_.erase(voice);
@@ -1697,14 +1698,20 @@ void VoiceChat::Core::play_frame() {
     playing.pcm.erase(playing.pcm.begin(),
                       playing.pcm.begin() + static_cast<std::ptrdiff_t>(count));
     any = true;
-    if (AudioLevel::speech(peak) && !playing.seat.empty())
-      talking.push_back(playing.seat);
+    if (AudioLevel::speech(peak)) {
+      if (voice->first.first != 0)
+        talking_directly.push_back(voice->first.first);
+      else if (!playing.seat.empty())
+        talking.push_back(playing.seat);
+    }
     ++voice;
   }
-  if (!talking.empty()) {
+  if (!talking.empty() || !talking_directly.empty()) {
     platform::Lock lock{audio_mutex_};
     for (const auto& seat : talking)
       talking_until_[seat] = current + talking_hold;
+    for (const auto account : talking_directly)
+      talking_directly_until_[account] = current + talking_hold;
   }
   if (!any) return;
   std::array<std::int16_t, samples_per_frame> output{};
@@ -1822,10 +1829,12 @@ void VoiceChat::Core::refresh_status() {
   next.microphone_muted = muted;
   next.party_id = party_id_;
   std::map<std::string, std::chrono::microseconds> talking_until;
+  std::map<std::uint64_t, std::chrono::microseconds> talking_directly_until;
   std::chrono::microseconds talking_self_until{};
   {
     platform::Lock lock{audio_mutex_};
     talking_until = talking_until_;
+    talking_directly_until = talking_directly_until_;
     talking_self_until = talking_self_until_;
   }
   next.members.push_back(
@@ -1839,12 +1848,18 @@ void VoiceChat::Core::refresh_status() {
                   .muted_you = false});
   for (const auto& [account, member] : members_) {
     const auto seat = member.data.bridge_seat;
-    const bool talking = seat && talking_until.contains(seat->peer_id) &&
-                         talking_until.at(seat->peer_id) > current;
+    const auto direct = directs_.find(account);
+    const bool linked = direct != directs_.end() && direct->second.link.sends();
+    const auto directly = talking_directly_until.find(account);
+    const bool talking = (seat && talking_until.contains(seat->peer_id) &&
+                          talking_until.at(seat->peer_id) > current) ||
+                         (directly != talking_directly_until.end() &&
+                          directly->second > current);
     next.members.push_back(VoiceMember{
         .account_id = account,
         .online_id = member.online_id,
-        .heard = next.stage == VoiceChatStage::live && seat.has_value(),
+        .heard = next.stage == VoiceChatStage::live &&
+                 (seat.has_value() || linked),
         .talking = talking,
         .muted = member.data.microphone_muted,
         .muted_by_you = muted_members_.contains(account),

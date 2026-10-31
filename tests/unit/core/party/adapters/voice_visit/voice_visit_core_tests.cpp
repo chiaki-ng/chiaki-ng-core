@@ -1574,6 +1574,34 @@ TEST(PartyVoiceVisit, AMutedMicrophoneSendsNothingOnTheBridgeOrDirectly) {
   direct_rig.leave();
 }
 
+TEST(PartyVoiceVisit, ShowsAMemberHeardOnlyDirectlyAsConnectedAndTalking) {
+  DirectRig direct_rig;
+  auto& rig = direct_rig.rig;
+  const auto host = [&] {
+    const auto status = rig.recorder.last();
+    return status.members.size() == 2 ? status.members[1]
+                                      : libchiaking::party::VoiceMember{};
+  };
+  rig.answer("GET", std::string{sessions} + "?view=v3",
+             {Reply{200, party_read(unseated_ps5)}});
+  rig.enable_push();
+  direct_rig.visit = rig.visit();
+  ASSERT_TRUE(direct_rig.visit->start());
+  ASSERT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::live));
+  EXPECT_FALSE(host().heard);
+  auto* direct = direct_rig.open_direct();
+  ASSERT_NE(direct, nullptr);
+  direct->push(
+      pf::PeerStateChanged{.state = pf::PeerConnectionState::connected});
+  ASSERT_TRUE(direct_rig.wait([&] { return host().heard; }));
+  EXPECT_FALSE(host().talking);
+  for (auto& packet : tone_frames(0, 5, "0", loud, 25))
+    direct->push(std::move(packet));
+  ASSERT_TRUE(direct_rig.wait([&] { return host().talking; }));
+  EXPECT_TRUE(direct_rig.wait([&] { return !host().talking; }));
+  direct_rig.leave();
+}
+
 TEST(PartyVoiceVisit, SendsTheMicrophoneOnADirectLinkThatComesBackAfterAFallback) {
   DirectRig direct_rig;
   direct_rig.start();

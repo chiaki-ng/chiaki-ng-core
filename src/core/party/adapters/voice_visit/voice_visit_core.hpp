@@ -872,6 +872,9 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
   std::map<std::pair<std::uint64_t, std::uint32_t>, Voice> voices_;
   /// @brief Until when each seat shows as talking.
   std::map<std::string, std::chrono::microseconds> talking_until_;
+  /// @brief Until when each member heard directly shows as talking, by
+  /// account id. Guarded by #audio_mutex_.
+  std::map<std::uint64_t, std::chrono::microseconds> talking_directly_until_;
   /// @brief Until when the user shows as talking.
   std::chrono::microseconds talking_self_until_{};
   /// @brief The connected direct lines the microphone also goes out on.

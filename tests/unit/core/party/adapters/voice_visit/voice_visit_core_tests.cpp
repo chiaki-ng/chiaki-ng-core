@@ -232,6 +232,66 @@ TEST(PartyVoiceVisit, LeavesTheBridgeOnWhileTheBridgeHasAnotherPeer) {
   EXPECT_EQ(requests_after_seat_leave(rig).size(), 2U);
 }
 
+auto push_and_reread(Rig& rig, FakeConnection& bridge, std::string_view text)
+    -> bool {
+  const auto reads = rig.http.count("?view=v3");
+  bridge.push(bridge_text(text));
+  return eventually(rig.signed_in.threading, rig.signed_in.steady,
+                    [&] { return rig.http.count("?view=v3") > reads; });
+}
+
+TEST(PartyVoiceVisit, TakesTheBridgeOffOnceItsOtherPeerHasGone) {
+  Rig rig;
+  auto visit = live_with_an_unseated_ps5(rig);
+  auto& bridge = *rig.peers.at(0);
+  ASSERT_TRUE(push_and_reread(rig, bridge,
+                              R"({"category":"event","type":"peerCreated",)"
+                              R"("payload":{"peer":{"peerId":"p-new"}}})"));
+  ASSERT_TRUE(push_and_reread(rig, bridge,
+                              R"({"category":"event","type":"peerDeleted",)"
+                              R"("payload":{"peer":{"peerId":"p-new"}}})"));
+  visit->leave();
+  EXPECT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::left));
+  EXPECT_EQ(rig.http.requests_to(std::string{sessions} +
+                                 "/party-1/bridges/b-1"),
+            1);
+}
+
+TEST(PartyVoiceVisit, LeavesTheBridgeOnForAPeerThatOpenedAChannelToTheUser) {
+  Rig rig;
+  auto visit = live_with_an_unseated_ps5(rig);
+  auto& bridge = *rig.peers.at(0);
+  ASSERT_TRUE(push_and_reread(
+      rig, bridge,
+      R"({"category":"event","type":"dataChannelCreated","payload":{"peer":)"
+      R"({"peerId":"p-new","dataChannel":{"sid":9,"label":"p-me_0",)"
+      R"("channelType":1,"reliabilityParameter":0}}}})"));
+  visit->leave();
+  EXPECT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::left));
+  EXPECT_EQ(rig.http.count("/party-1/bridges/b-1"), 0);
+  EXPECT_EQ(rig.http.requests_to(std::string{sessions} +
+                                 "/party-1/members/1234567890123456789"),
+            1);
+}
+
+TEST(PartyVoiceVisit, LeavesTheBridgeOnWhenAMembersDataCannotBeRead) {
+  Rig rig;
+  auto visit = live_with_an_unseated_ps5(rig);
+  rig.answer(
+      "GET", std::string{sessions} + "?view=v3",
+      {Reply{200,
+             R"({"v2PartySessions":[{"sessionId":"party-1","members":[)"
+             R"({"accountId":"1234567890123456789","platform":"MOBILE_APP","onlineId":"player"},)"
+             R"({"accountId":"42","platform":"PS5","onlineId":"host","customData4":"not base64!"}],)"
+             R"("bridges":[{"bridgeId":"b-1","bridgeToken":"tok"}]}]})"}});
+  visit->leave();
+  EXPECT_TRUE(rig.recorder.wait_for_stage(VoiceChatStage::left));
+  EXPECT_EQ(rig.http.count("/party-1/bridges/b-1"), 0);
+  EXPECT_EQ(rig.http.requests_to(std::string{sessions} +
+                                 "/party-1/members/1234567890123456789"),
+            1);
+}
+
 TEST(PartyVoiceVisit, ARefusedJoinFailsAndLeavesNothingBehind) {
   Rig rig;
   rig.fake.rules.erase(rig.fake.rules.begin());

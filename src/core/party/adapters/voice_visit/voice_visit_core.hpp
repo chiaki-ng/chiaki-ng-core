@@ -67,8 +67,8 @@ namespace libchiaking::party {
 /// only queue commands. Destroying the object asks the visit to leave, waits up
 /// to leave_wait for it, then stops the threads; a visit stopped before it
 /// left still asks to leave its seat and the party, each call cut off after
-/// stopped_leave_wait; reading the party and taking an empty bridge off it
-/// share one such wait between them.
+/// stopped_leave_wait; an empty bridge is taken off the party only when the
+/// visit leaves before it is stopped.
 class VoiceChat::Core final : private users::PushChannel::Listener {
  public:
   /// @brief The host's providers a visit uses. Every reference is borrowed
@@ -456,18 +456,22 @@ class VoiceChat::Core final : private users::PushChannel::Listener {
   /// fresh read of the party lists it and shows nobody else seated on it, and
   /// the bridge announced no other peer still on it.
   ///
-  /// The read and the removal share one leaving client, so once the visit has
-  /// been stopped they give up together after stopped_leave_wait. Any doubt,
-  /// a failed read included, leaves the bridge listed: a later join replaces
-  /// a bridge that is gone.
+  /// Skipped once the visit has been stopped, so the party leave after it
+  /// starts at once. Otherwise the read and the removal share one leaving
+  /// client, stopped with the visit. Any doubt, a failed read or a member's
+  /// data that cannot be read included, leaves the bridge listed: a later
+  /// join replaces a bridge that is gone.
   ///
   /// @param calls The user's party calls.
   void take_bridge_off(users::PartyCalls& calls);
-  /// @brief A client for one call that leaves the seat or the party.
+  /// @brief A client for the calls that leave the seat or the party.
   ///
-  /// @return A client stopped with the visit while it runs; once the visit
-  ///     has been stopped, one that goes ahead and gives up after
-  ///     stopped_leave_wait.
+  /// Before the visit is stopped, the client is tied to the visit's stop, so
+  /// a stop arriving mid-call cuts that call short and every later call made
+  /// with the same client fails at once. Once the visit has been stopped, a
+  /// new client goes ahead regardless and gives up after stopped_leave_wait.
+  ///
+  /// @return The client.
   auto leaving_client() const -> net::http::Client;
 
   /// @brief Handles one queued command.

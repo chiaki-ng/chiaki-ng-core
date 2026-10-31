@@ -998,6 +998,10 @@ void VoiceChat::Core::clean_up() {
 }
 
 void VoiceChat::Core::take_bridge_off(users::PartyCalls& calls) {
+  if (stop_.stop_requested()) {
+    note("stopped while leaving, leaving the bridge on the party");
+    return;
+  }
   if (!bridge_peers_.empty()) {
     note("the bridge still has other peers, leaving it on the party");
     return;
@@ -1008,11 +1012,19 @@ void VoiceChat::Core::take_bridge_off(users::PartyCalls& calls) {
     note("the party could not be read, leaving its bridge on it");
     return;
   }
-  if (!read->bridge || read->bridge->bridge_id != bridge_->bridge_id) return;
+  if (!read->bridge || read->bridge->bridge_id != bridge_->bridge_id) {
+    note("the party lists another bridge or none, leaving it as it is");
+    return;
+  }
   for (const auto& listed : read->members) {
     if (listed.member == me_ || listed.custom_data4.empty()) continue;
     const auto data = party_wire::MemberData::read(listed.custom_data4);
-    if (data && data->bridge_seat &&
+    if (!data) {
+      note("a member's data could not be read, leaving the bridge on the "
+           "party");
+      return;
+    }
+    if (data->bridge_seat &&
         data->bridge_seat->bridge_id == bridge_->bridge_id) {
       note("another member sits on the bridge, leaving it on the party");
       return;

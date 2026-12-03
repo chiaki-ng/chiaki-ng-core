@@ -173,6 +173,9 @@ class PushAlerts {
   /// @param text The line.
   void note(const std::string& text) const;
 
+  static auto websocket_failure(platform::WebSocketError error) noexcept
+      -> std::string_view;
+
   /// @brief Carries the PSN requests.
   platform::HttpProvider& http_;
   /// @brief Opens the push channel.

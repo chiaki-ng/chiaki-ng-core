@@ -5,14 +5,16 @@
 #define NOMINMAX
 #endif
 
-#include <iphlpapi.h>
+#include <winsock2.h>
+#include <windows.h>
+
 #include <mstcpip.h>
 #include <mswsock.h>
-#include <netioapi.h>
-#include <windows.h>
-#include <winsock2.h>
 #include <ws2ipdef.h>
 #include <ws2tcpip.h>
+
+#include <iphlpapi.h>
+#include <netioapi.h>
 
 #ifndef SIO_UDP_CONNRESET
 #define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)

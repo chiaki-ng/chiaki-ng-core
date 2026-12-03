@@ -296,7 +296,14 @@ class ActiveWebSocketConnection final : public WebSocketConnection {
       return trust;
     }
     if (aia_libnx_backend()) return trust;
-    if (file == nullptr) return std::nullopt;
+    if (file == nullptr) {
+      // libcurl built without a CA bundle (as nixpkgs builds it) verifies
+      // against OpenSSL's default paths.
+      trust = detail::AiaChain::default_locations();
+      if (path != nullptr) trust.ca_path = path;
+      if (trust.ca_file.empty() && trust.ca_path.empty()) return std::nullopt;
+      return trust;
+    }
     trust.ca_file = file;
     if (path != nullptr) trust.ca_path = path;
     return trust;
@@ -312,6 +319,9 @@ class ActiveWebSocketConnection final : public WebSocketConnection {
     }
     if (intermediates.empty()) return std::nullopt;
     if (aia_schannel_backend() || aia_libnx_backend()) return intermediates;
+    // With no CA file the roots come from the CA directory, which libcurl
+    // still loads beside the blob.
+    if (trust.ca_file.empty()) return intermediates;
     std::FILE* file = std::fopen(trust.ca_file.c_str(), "rb");
     if (file == nullptr) return std::nullopt;
     std::string bundle;
@@ -733,6 +743,12 @@ auto ActiveWebSocketConnection::connect(ThreadingProvider& threading,
       CURLcode result;
     };
     const auto url = curl_detail::terminated(request.url.view());
+#if LIBCHIAKING_CURL_AIA
+    const auto trust =
+        tls.trust_mode == TlsTrustMode::system && aia_backend_supported()
+            ? aia_default_trust()
+            : std::nullopt;
+#endif
     const auto attempt = [&](const std::string* aia_bundle)
         -> Expected<Attempt, WebSocketError> {
 #if !LIBCHIAKING_CURL_AIA
@@ -779,8 +795,12 @@ auto ActiveWebSocketConnection::connect(ThreadingProvider& threading,
         const long options =
             static_cast<long>(CURLSSLOPT_NO_PARTIALCHAIN) |
             (aia_schannel_backend() ? aia_schannel_option : 0L);
+        // The blob replaces the CA file and OpenSSL's default paths, but not a
+        // CA directory, so the roots of the trust in use stay loaded.
         if (set(CURLOPT_SSL_OPTIONS, options) != CURLE_OK ||
-            set(CURLOPT_CAINFO_BLOB, &aia_blob) != CURLE_OK)
+            set(CURLOPT_CAINFO_BLOB, &aia_blob) != CURLE_OK ||
+            (trust && !trust->ca_path.empty() &&
+             set(CURLOPT_CAPATH, trust->ca_path.c_str()) != CURLE_OK))
           return unexpected(WebSocketError::tls_trust_failed);
       }
 #endif
@@ -797,10 +817,6 @@ auto ActiveWebSocketConnection::connect(ThreadingProvider& threading,
     };
 
 #if LIBCHIAKING_CURL_AIA
-    const auto trust =
-        tls.trust_mode == TlsTrustMode::system && aia_backend_supported()
-            ? aia_default_trust()
-            : std::nullopt;
     auto bundle = trust ? aia_bundle(aia, *trust) : std::nullopt;
     auto attempted = attempt(bundle ? &*bundle : nullptr);
 #else

@@ -257,4 +257,6 @@ auto AiaChain::recover_intermediates(std::span<const std::byte> leaf_der,
   return std::nullopt;
 }
 
+auto AiaChain::default_locations() -> AiaTrust { return {}; }
+
 }  // namespace libchiaking::platform::detail

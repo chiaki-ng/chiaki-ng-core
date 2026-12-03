@@ -6,9 +6,12 @@
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
 
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <memory>
+#include <system_error>
 
 namespace libchiaking::platform::detail {
 class AiaChain::Certificates {
@@ -173,6 +176,27 @@ auto AiaChain::recover_intermediates(std::span<const std::byte> leaf_der,
     found.push_back(std::move(*der));
   }
   return std::nullopt;
+}
+
+auto AiaChain::default_locations() -> AiaTrust {
+  const auto existing = [](const char* variable, const char* fallback,
+                           std::filesystem::file_type type) -> std::string {
+    const char* chosen = std::getenv(variable);
+    if (chosen == nullptr || *chosen == '\0') chosen = fallback;
+    std::error_code error;
+    return chosen != nullptr &&
+                   std::filesystem::status(chosen, error).type() == type
+               ? std::string(chosen)
+               : std::string{};
+  };
+  AiaTrust trust;
+  trust.ca_file =
+      existing(X509_get_default_cert_file_env(), X509_get_default_cert_file(),
+               std::filesystem::file_type::regular);
+  trust.ca_path =
+      existing(X509_get_default_cert_dir_env(), X509_get_default_cert_dir(),
+               std::filesystem::file_type::directory);
+  return trust;
 }
 
 }  // namespace libchiaking::platform::detail

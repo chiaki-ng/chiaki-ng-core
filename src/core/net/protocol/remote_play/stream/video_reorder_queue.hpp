@@ -3,7 +3,6 @@
 /// back into packet order before they are assembled.
 #pragma once
 
-#include "src/core/net/protocol/remote_play/stream/limits.hpp"
 #include "src/core/net/protocol/takion/detail/packet_codec.hpp"
 
 #include <array>
@@ -18,13 +17,14 @@ namespace libchiaking::net::protocol::remote_play {
 ///
 /// Units are released in order of their 16-bit packet index (which wraps).
 /// When the next unit is missing the queue waits up to head_timeout_us, then
-/// skips the gap. Units older than the window, duplicates, and units pushed
-/// out by a window wider than capacity are dropped and counted. The first
-/// unit starts the window at the first packet of its frame. Not thread-safe.
+/// skips the gap. Units older than the window are released at once and
+/// duplicates are dropped and counted. A unit beyond the window releases the
+/// held units it pushes out and skips the gaps between them. The first unit
+/// starts the window at the first packet of its frame. Not thread-safe.
 class VideoReorderQueue {
  public:
   /// @brief The widest window of packet indexes held.
-  static constexpr std::size_t capacity = queue_capacity;
+  static constexpr std::size_t capacity = 256;
   /// @brief How long a gap at the head is waited for, in microseconds (16 ms).
   static constexpr std::uint64_t head_timeout_us = 16'000;
 

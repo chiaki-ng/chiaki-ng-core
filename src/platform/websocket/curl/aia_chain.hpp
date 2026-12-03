@@ -105,6 +105,10 @@ class AiaChain {
   ///     runs out, or the platform has none to offer.
   static auto native_roots() -> std::vector<std::vector<std::byte>>;
 
+  [[nodiscard]] static auto pem(
+      std::span<const std::vector<std::byte>> certificates)
+      -> std::optional<std::string>;
+
  private:
   /// @brief The OpenSSL parsing, trust loading and verification behind the
   /// public functions.

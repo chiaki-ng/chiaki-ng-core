@@ -1,0 +1,177 @@
+#include "aia_trust_source.hpp"
+#include "src/core/utils/memory/c_handle.hpp"
+
+#include <curl/curl.h>
+
+#include <array>
+#include <cstdio>
+#include <filesystem>
+#include <utility>
+
+namespace libchiaking::platform::detail {
+
+class AiaTrustSource::CaFile final : public AiaTrustSource {
+ public:
+  explicit CaFile(AiaTrust trust) noexcept
+      : AiaTrustSource(std::move(trust), true) {}
+
+  auto bundle(std::string_view intermediates) const
+      -> std::optional<std::string> override {
+    if (intermediates.empty()) return std::nullopt;
+    std::FILE* file = std::fopen(trust().ca_file.c_str(), "rb");
+    if (file == nullptr) return std::nullopt;
+    std::string bundle;
+    std::array<char, chunk_size> chunk{};
+    std::size_t read = 0;
+    while ((read = std::fread(chunk.data(), 1, chunk.size(), file)) > 0)
+      bundle.append(chunk.data(), read);
+    const bool failed = std::ferror(file) != 0;
+    std::fclose(file);
+    if (failed) return std::nullopt;
+    bundle.push_back('\n');
+    bundle += intermediates;
+    return bundle;
+  }
+
+  auto ssl_options() const noexcept -> long override {
+    return static_cast<long>(CURLSSLOPT_NO_PARTIALCHAIN);
+  }
+
+  auto name() const noexcept -> std::string_view override {
+    return "ca file";
+  }
+
+ private:
+  static constexpr std::size_t chunk_size = 16384;
+};
+
+class AiaTrustSource::NativeStore final : public AiaTrustSource {
+ public:
+  explicit NativeStore(AiaTrust trust) noexcept
+      : AiaTrustSource(std::move(trust), true) {}
+
+  auto bundle(std::string_view intermediates) const
+      -> std::optional<std::string> override {
+    if (intermediates.empty()) return std::nullopt;
+    auto roots = AiaChain::pem(trust().roots);
+    if (!roots || roots->empty()) return std::nullopt;
+    if (roots->back() != '\n') roots->push_back('\n');
+    *roots += intermediates;
+    return roots;
+  }
+
+  auto ssl_options() const noexcept -> long override {
+    return static_cast<long>(CURLSSLOPT_NO_PARTIALCHAIN);
+  }
+
+  auto name() const noexcept -> std::string_view override {
+    return "native store";
+  }
+};
+
+class AiaTrustSource::SecureChannel final : public AiaTrustSource {
+ public:
+  explicit SecureChannel(AiaTrust trust) noexcept
+      : AiaTrustSource(std::move(trust), true) {}
+
+  auto bundle(std::string_view intermediates) const
+      -> std::optional<std::string> override {
+    if (intermediates.empty()) return std::nullopt;
+    return std::string(intermediates);
+  }
+
+  auto ssl_options() const noexcept -> long override {
+    return static_cast<long>(CURLSSLOPT_NO_PARTIALCHAIN) | aia_option;
+  }
+
+  auto name() const noexcept -> std::string_view override {
+    return "schannel";
+  }
+
+#if defined(CURLSSLOPT_SCHANNEL_AIA)
+  static constexpr long aia_option = CURLSSLOPT_SCHANNEL_AIA;
+#else
+  static constexpr long aia_option = 0;
+#endif
+};
+
+class AiaTrustSource::Libnx final : public AiaTrustSource {
+ public:
+  Libnx() noexcept : AiaTrustSource(AiaTrust{}, true) {}
+
+  auto bundle(std::string_view intermediates) const
+      -> std::optional<std::string> override {
+    if (intermediates.empty()) return std::nullopt;
+    return std::string(intermediates);
+  }
+
+  auto ssl_options() const noexcept -> long override {
+    return static_cast<long>(CURLSSLOPT_NO_PARTIALCHAIN);
+  }
+
+  auto name() const noexcept -> std::string_view override { return "libnx"; }
+};
+
+class AiaTrustSource::Unavailable final : public AiaTrustSource {
+ public:
+  Unavailable() noexcept : AiaTrustSource(AiaTrust{}, false) {}
+
+  auto bundle(std::string_view) const -> std::optional<std::string> override {
+    return std::nullopt;
+  }
+
+  auto ssl_options() const noexcept -> long override { return 0; }
+
+  auto name() const noexcept -> std::string_view override {
+    return "unavailable";
+  }
+};
+
+auto AiaTrustSource::blob_supported() noexcept -> bool {
+  const memory::CHandle<CURL, curl_easy_cleanup> probe{curl_easy_init()};
+  return probe && curl_easy_setopt(probe.get(), CURLOPT_CAINFO_BLOB,
+                                   static_cast<curl_blob*>(nullptr)) == CURLE_OK;
+}
+
+auto AiaTrustSource::backend_named(std::string_view backend,
+                                   std::string_view name) noexcept -> bool {
+  return backend.find(name) != std::string_view::npos;
+}
+
+auto AiaTrustSource::select() -> std::unique_ptr<AiaTrustSource> {
+  const curl_version_info_data* version = curl_version_info(CURLVERSION_NOW);
+  if (version == nullptr || version->ssl_version == nullptr)
+    return std::make_unique<Unavailable>();
+  const memory::CHandle<CURL, curl_easy_cleanup> probe{curl_easy_init()};
+  if (!probe) return std::make_unique<Unavailable>();
+  char* file = nullptr;
+  char* path = nullptr;
+  if (curl_easy_getinfo(probe.get(), CURLINFO_CAINFO, &file) != CURLE_OK ||
+      curl_easy_getinfo(probe.get(), CURLINFO_CAPATH, &path) != CURLE_OK)
+    return std::make_unique<Unavailable>();
+  const std::string_view backend{version->ssl_version};
+  if (backend_named(backend, "libnx")) return std::make_unique<Libnx>();
+  if (backend_named(backend, "Schannel")) {
+    if (SecureChannel::aia_option == 0 || file != nullptr)
+      return std::make_unique<Unavailable>();
+    AiaTrust trust;
+    trust.roots = AiaChain::native_roots();
+    if (trust.roots.empty()) return std::make_unique<Unavailable>();
+    return std::make_unique<SecureChannel>(std::move(trust));
+  }
+  AiaTrust located_trust;
+  if (file != nullptr) located_trust.ca_file = file;
+  if (path != nullptr) located_trust.ca_path = path;
+
+  if (!blob_supported()) return std::make_unique<Unavailable>();
+  std::error_code error;
+  if (!located_trust.ca_file.empty() &&
+      std::filesystem::is_regular_file(located_trust.ca_file, error))
+    return std::make_unique<CaFile>(std::move(located_trust));
+  AiaTrust trust;
+  trust.roots = AiaChain::native_roots();
+  if (trust.roots.empty()) return std::make_unique<Unavailable>();
+  return std::make_unique<NativeStore>(std::move(trust));
+}
+
+}  // namespace libchiaking::platform::detail

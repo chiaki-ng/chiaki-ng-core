@@ -37,7 +37,7 @@ if(LIBCHIAKING_CURL)
         PRIVATE CURL::libcurl
         PUBLIC libchiaking)
     if(LIBCHIAKING_CRYPTO_OPENSSL)
-        target_sources(libchiaking_curl PRIVATE src/platform/websocket/curl/aia_chain.cpp)
+        target_sources(libchiaking_curl PRIVATE src/platform/websocket/curl/aia_chain.cpp src/platform/websocket/curl/aia_trust_source.cpp)
         target_compile_definitions(libchiaking_curl PRIVATE LIBCHIAKING_CURL_AIA=1)
         target_link_libraries(libchiaking_curl PRIVATE OpenSSL::Crypto)
         target_sources(libchiaking_curl PRIVATE "${LIBCHIAKING_PLATFORM_AIA_ROOTS_SOURCE}")
@@ -48,6 +48,7 @@ if(LIBCHIAKING_CURL)
         find_library(LIBCHIAKING_MBEDCRYPTO_LIBRARY mbedcrypto REQUIRED)
         target_sources(libchiaking_curl PRIVATE
             src/platform/websocket/curl/aia_chain_mbedtls.cpp
+            src/platform/websocket/curl/aia_trust_source.cpp
             "${LIBCHIAKING_PLATFORM_AIA_ROOTS_SOURCE}")
         target_compile_definitions(libchiaking_curl PRIVATE LIBCHIAKING_CURL_AIA=1)
         target_include_directories(libchiaking_curl SYSTEM PRIVATE "${LIBCHIAKING_MBEDTLS_INCLUDE_DIR}")

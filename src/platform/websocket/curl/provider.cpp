@@ -11,6 +11,7 @@
 
 #if LIBCHIAKING_CURL_AIA
 #include "aia_chain.hpp"
+#include "aia_trust_source.hpp"
 #endif
 
 #if __has_include(<sys/socket.h>)
@@ -77,36 +78,6 @@ class ActiveWebSocketConnection final : public WebSocketConnection {
   }
 
 #if LIBCHIAKING_CURL_AIA
-#if defined(CURLSSLOPT_SCHANNEL_AIA)
-  static constexpr long aia_schannel_option = CURLSSLOPT_SCHANNEL_AIA;
-#else
-  static constexpr long aia_schannel_option = 0;
-#endif
-
-  static bool aia_schannel_backend() noexcept {
-    const curl_version_info_data* version = curl_version_info(CURLVERSION_NOW);
-    return version != nullptr && version->ssl_version != nullptr &&
-           std::string_view(version->ssl_version).find("Schannel") !=
-               std::string_view::npos;
-  }
-
-  static bool aia_libnx_backend() noexcept {
-    const curl_version_info_data* version = curl_version_info(CURLVERSION_NOW);
-    return version != nullptr && version->ssl_version != nullptr &&
-           std::string_view(version->ssl_version).find("libnx") !=
-               std::string_view::npos;
-  }
-
-  static bool aia_backend_supported() noexcept {
-    const curl_version_info_data* version = curl_version_info(CURLVERSION_NOW);
-    if (version == nullptr || version->ssl_version == nullptr) return false;
-    if (aia_schannel_backend()) return aia_schannel_option != 0;
-    CurlHandle probe(curl_easy_init());
-    return probe &&
-           curl_easy_setopt(probe.get(), CURLOPT_CAINFO_BLOB,
-                            static_cast<curl_blob*>(nullptr)) == CURLE_OK;
-  }
-
   static constexpr unsigned ipv4_address_bits = 32;
 
   struct Ipv4Block {
@@ -134,7 +105,6 @@ class ActiveWebSocketConnection final : public WebSocketConnection {
   static constexpr std::size_t aia_max_download_bytes =
       64 * detail::bytes_per_kib;
   static constexpr long aia_max_redirects = 3;
-  static constexpr std::size_t file_chunk_size = 4096;
 
   [[nodiscard]] static bool aia_public_ipv4(std::uint32_t address) noexcept {
     return std::none_of(
@@ -279,52 +249,15 @@ class ActiveWebSocketConnection final : public WebSocketConnection {
     return std::nullopt;
   }
 
-  [[nodiscard]] static auto aia_default_trust()
-      -> std::optional<detail::AiaTrust> {
-    CurlHandle curl(curl_easy_init());
-    if (!curl) return std::nullopt;
-    char* file = nullptr;
-    char* path = nullptr;
-    if (curl_easy_getinfo(curl.get(), CURLINFO_CAINFO, &file) != CURLE_OK ||
-        curl_easy_getinfo(curl.get(), CURLINFO_CAPATH, &path) != CURLE_OK)
-      return std::nullopt;
-    detail::AiaTrust trust;
-    if (aia_schannel_backend()) {
-      if (file != nullptr) return std::nullopt;
-      trust.roots = detail::AiaChain::native_roots();
-      if (trust.roots.empty()) return std::nullopt;
-      return trust;
-    }
-    if (aia_libnx_backend()) return trust;
-    if (file == nullptr) return std::nullopt;
-    trust.ca_file = file;
-    if (path != nullptr) trust.ca_path = path;
-    return trust;
-  }
-
   [[nodiscard]] static auto aia_bundle(const AiaCacheSlot& cache,
-                                       const detail::AiaTrust& trust)
+                                       const detail::AiaTrustSource& source)
       -> std::optional<std::string> {
     std::string intermediates;
     {
       const Lock lock{cache.guard};
       intermediates = cache.intermediates;
     }
-    if (intermediates.empty()) return std::nullopt;
-    if (aia_schannel_backend() || aia_libnx_backend()) return intermediates;
-    std::FILE* file = std::fopen(trust.ca_file.c_str(), "rb");
-    if (file == nullptr) return std::nullopt;
-    std::string bundle;
-    std::array<char, file_chunk_size> chunk{};
-    std::size_t read = 0;
-    while ((read = std::fread(chunk.data(), 1, chunk.size(), file)) > 0)
-      bundle.append(chunk.data(), read);
-    const bool failed = std::ferror(file) != 0;
-    std::fclose(file);
-    if (failed) return std::nullopt;
-    bundle.push_back('\n');
-    bundle += intermediates;
-    return bundle;
+    return source.bundle(intermediates);
   }
 
   [[nodiscard]] static bool aia_recover(const AiaCacheSlot& cache,
@@ -733,6 +666,11 @@ auto ActiveWebSocketConnection::connect(ThreadingProvider& threading,
       CURLcode result;
     };
     const auto url = curl_detail::terminated(request.url.view());
+#if LIBCHIAKING_CURL_AIA
+    const auto aia_source = tls.trust_mode == TlsTrustMode::system
+                                ? detail::AiaTrustSource::select()
+                                : std::unique_ptr<detail::AiaTrustSource>{};
+#endif
     const auto attempt = [&](const std::string* aia_bundle)
         -> Expected<Attempt, WebSocketError> {
 #if !LIBCHIAKING_CURL_AIA
@@ -776,10 +714,7 @@ auto ActiveWebSocketConnection::connect(ThreadingProvider& threading,
         aia_blob.data = const_cast<char*>(aia_bundle->data());
         aia_blob.len = aia_bundle->size();
         aia_blob.flags = CURL_BLOB_COPY;
-        const long options =
-            static_cast<long>(CURLSSLOPT_NO_PARTIALCHAIN) |
-            (aia_schannel_backend() ? aia_schannel_option : 0L);
-        if (set(CURLOPT_SSL_OPTIONS, options) != CURLE_OK ||
+        if (set(CURLOPT_SSL_OPTIONS, aia_source->ssl_options()) != CURLE_OK ||
             set(CURLOPT_CAINFO_BLOB, &aia_blob) != CURLE_OK)
           return unexpected(WebSocketError::tls_trust_failed);
       }
@@ -797,23 +732,21 @@ auto ActiveWebSocketConnection::connect(ThreadingProvider& threading,
     };
 
 #if LIBCHIAKING_CURL_AIA
-    const auto trust =
-        tls.trust_mode == TlsTrustMode::system && aia_backend_supported()
-            ? aia_default_trust()
-            : std::nullopt;
-    auto bundle = trust ? aia_bundle(aia, *trust) : std::nullopt;
+    const bool aia_usable = aia_source && aia_source->available();
+    auto bundle = aia_usable ? aia_bundle(aia, *aia_source) : std::nullopt;
     auto attempted = attempt(bundle ? &*bundle : nullptr);
 #else
     auto attempted = attempt(nullptr);
 #endif
     if (!attempted) return unexpected(attempted.error());
 #if LIBCHIAKING_CURL_AIA
-    if (attempted.value().result != CURLE_OK && trust &&
+    if (attempted.value().result != CURLE_OK && aia_usable &&
         !stop_token.stop_requested() &&
         certificate_failure(attempted.value().curl.get(),
                             attempted.value().result) &&
-        aia_recover(aia, request.url.view(), *trust, stop_token)) {
-      bundle = aia_bundle(aia, *trust);
+        aia_recover(aia, request.url.view(), aia_source->trust(),
+                    stop_token)) {
+      bundle = aia_bundle(aia, *aia_source);
       if (bundle) {
         attempted = attempt(&*bundle);
         if (!attempted) return unexpected(attempted.error());

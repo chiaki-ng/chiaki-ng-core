@@ -92,19 +92,39 @@ TEST_F(VideoReorderQueue, StartsAtTheFirstUnitOfAFrame) {
   EXPECT_EQ(queue.skipped(), 1U);
 }
 
-TEST_F(VideoReorderQueue, DeliversFromTheBeginWhenTheWindowIsExceeded) {
+TEST_F(VideoReorderQueue, ReleasesHeldUnitsWhenTheWindowIsExceeded) {
+  constexpr auto capacity =
+      static_cast<std::uint16_t>(remote_play::VideoReorderQueue::capacity);
   push(100, 0);
   EXPECT_EQ(take(), Indices{100});
   push(102, 0);
   EXPECT_TRUE(ready.empty());
-  push(165, 0);
+  push(101 + capacity, 0);
   EXPECT_EQ(take(), Indices{102});
   EXPECT_TRUE(queue.waiting());
-  EXPECT_EQ(queue.dropped(), 0U);
-  push(230, 0);
-  EXPECT_EQ(take(), (Indices{165, 230}));
+  EXPECT_EQ(queue.skipped(), 1U);
+  push(103 + 2 * capacity, 0);
+  EXPECT_EQ(take(), (Indices{static_cast<std::uint16_t>(101 + capacity),
+                             static_cast<std::uint16_t>(103 + 2 * capacity)}));
+  EXPECT_EQ(queue.skipped(), 2U * capacity);
   EXPECT_EQ(queue.dropped(), 0U);
   EXPECT_FALSE(queue.waiting());
+}
+
+TEST_F(VideoReorderQueue, KeepsUnitsBehindAGapWhenAFarUnitArrives) {
+  constexpr auto capacity =
+      static_cast<std::uint16_t>(remote_play::VideoReorderQueue::capacity);
+  push(0, 0);
+  EXPECT_EQ(take(), Indices{0});
+  for (std::uint16_t index = 2; index <= 40; ++index) push(index, 0);
+  EXPECT_TRUE(ready.empty());
+  push(30 + capacity, 0);
+  Indices expected;
+  for (std::uint16_t index = 2; index <= 40; ++index) expected.push_back(index);
+  EXPECT_EQ(take(), expected);
+  EXPECT_EQ(queue.dropped(), 0U);
+  EXPECT_EQ(queue.skipped(), 1U);
+  EXPECT_TRUE(queue.waiting());
 }
 
 TEST_F(VideoReorderQueue, WrapsSequenceNumbers) {

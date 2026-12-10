@@ -105,6 +105,10 @@ class AiaChain {
   ///     runs out, or the platform has none to offer.
   static auto native_roots() -> std::vector<std::vector<std::byte>>;
 
+  [[nodiscard]] static auto pem(
+      std::span<const std::vector<std::byte>> certificates)
+      -> std::optional<std::string>;
+
   /// @brief Reads the CA file and directory of OpenSSL's default paths, which
   /// libcurl built without a CA bundle (as nixpkgs builds it) verifies
   /// against.

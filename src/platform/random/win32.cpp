@@ -9,8 +9,9 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <bcrypt.h>
 #include <windows.h>
+
+#include <bcrypt.h>
 
 namespace libchiaking::platform {
 auto SystemSecureRandom::fill_bytes(std::span<std::byte> output)

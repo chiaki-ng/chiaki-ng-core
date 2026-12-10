@@ -16,6 +16,28 @@ void VideoReorderQueue::push(takion::AvPacketValues unit, std::uint64_t now_us,
     head_wait_sequence_ = begin_;
     initialized_ = true;
   }
+  const auto distance =
+      static_cast<std::size_t>(static_cast<std::uint16_t>(sequence - begin_)) +
+      1U;
+  if (distance > capacity && numeric::SequenceNumber{sequence}.is_newer_than(
+                                 numeric::SequenceNumber{begin_})) {
+    for (auto excess = distance - capacity; excess != 0 && count_ != 0;
+         --excess) {
+      if (auto& held = slot(begin_)) {
+        ready.push_back(std::move(*held));
+        held.reset();
+      } else {
+        ++skipped_;
+      }
+      ++begin_;
+      --count_;
+    }
+    if (count_ == 0) {
+      skipped_ += static_cast<std::uint16_t>(sequence - begin_);
+      begin_ = sequence;
+    }
+    head_wait_start_us_.reset();
+  }
   insert(sequence, std::move(unit), ready);
   flush(now_us, ready);
 }
@@ -112,21 +134,6 @@ void VideoReorderQueue::insert(std::uint16_t sequence,
       return;
     }
     begin_ = sequence;
-  }
-  const auto distance =
-      static_cast<std::size_t>(static_cast<std::uint16_t>(sequence - begin_)) +
-      1U;
-  if (distance > capacity) {
-    const auto required = distance - capacity;
-    for (std::size_t index = 0; index < required && count_ != 0; ++index) {
-      if (slot(begin_)) {
-        ready.push_back(std::move(*slot(begin_)));
-        slot(begin_).reset();
-      }
-      ++begin_;
-      --count_;
-    }
-    if (count_ == 0) begin_ = sequence;
   }
   const auto new_count =
       static_cast<std::size_t>(static_cast<std::uint16_t>(sequence - begin_)) +

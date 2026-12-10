@@ -16,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace libchiaking::platform {
@@ -283,6 +284,12 @@ class PushChannel {
   ///
   /// @param text The line.
   void note(const std::string& text) const;
+  /// @brief Names a WebSocket failure for the log.
+  ///
+  /// @param error The failure.
+  /// @return A short lowercase description.
+  static auto websocket_failure(platform::WebSocketError error) noexcept
+      -> std::string_view;
 
   /// @brief Carries the push server lookup.
   platform::HttpProvider& http_;

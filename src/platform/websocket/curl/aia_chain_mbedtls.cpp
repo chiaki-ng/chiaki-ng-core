@@ -229,6 +229,18 @@ auto AiaChain::certificate_der(std::span<const std::byte> encoded)
   return certificate.der();
 }
 
+auto AiaChain::pem(std::span<const std::vector<std::byte>> certificates)
+    -> std::optional<std::string> {
+  std::string out;
+  for (const auto& der : certificates) {
+    auto encoded = Certificates::encode_pem(der);
+    if (!encoded) return std::nullopt;
+    out += *encoded;
+    if (out.back() != '\n') out.push_back('\n');
+  }
+  return out;
+}
+
 auto AiaChain::recover_intermediates(std::span<const std::byte> leaf_der,
                                      const AiaFetch& fetch,
                                      const AiaTrust& trust)

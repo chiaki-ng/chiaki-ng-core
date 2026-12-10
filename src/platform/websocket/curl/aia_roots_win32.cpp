@@ -1,7 +1,8 @@
 #include "aia_chain.hpp"
 
-#include <wincrypt.h>
 #include <windows.h>
+
+#include <wincrypt.h>
 
 namespace libchiaking::platform::detail {
 

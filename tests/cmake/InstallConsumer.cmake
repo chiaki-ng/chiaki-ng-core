@@ -1,3 +1,5 @@
+cmake_minimum_required(VERSION 3.24)
+
 foreach(required IN ITEMS BUILD_DIR SOURCE_DIR WORK_DIR)
     if(NOT DEFINED ${required})
         message(FATAL_ERROR "${required} is required")

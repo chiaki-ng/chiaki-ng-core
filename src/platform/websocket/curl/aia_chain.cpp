@@ -143,6 +143,21 @@ auto AiaChain::certificate_der(std::span<const std::byte> encoded)
   return der;
 }
 
+auto AiaChain::pem(std::span<const std::vector<std::byte>> certificates)
+    -> std::optional<std::string> {
+  Certificates::BioPtr bio{BIO_new(BIO_s_mem())};
+  if (!bio) return std::nullopt;
+  for (const auto& der : certificates) {
+    auto certificate = Certificates::parse_der(der);
+    if (certificate && PEM_write_bio_X509(bio.get(), certificate.get()) != 1)
+      return std::nullopt;
+  }
+  char* data = nullptr;
+  const long size = BIO_get_mem_data(bio.get(), &data);
+  return std::string(data != nullptr && size > 0 ? data : "",
+                     size > 0 ? static_cast<std::size_t>(size) : 0U);
+}
+
 auto AiaChain::recover_intermediates(std::span<const std::byte> leaf_der,
                                      const AiaFetch& fetch,
                                      const AiaTrust& trust)

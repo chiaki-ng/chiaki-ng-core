@@ -234,6 +234,8 @@ auto PushChannel::open(PsUser& user, platform::WebSocketProvider& websocket,
   if (!connection) {
     if (connection.error() == platform::WebSocketError::cancelled)
       return unexpected(Unanswered::cancelled());
+    note("[PUSH] channel to " + server.value().fqdn + " failed: " +
+         std::string{websocket_failure(connection.error())});
     return unexpected(Unanswered{Reason::unavailable});
   }
   return std::move(connection.value());
@@ -309,6 +311,34 @@ void PushChannel::deliver(const psn::rest::Notification& push) {
 void PushChannel::project(push_channel::Stage stage) {
   const platform::Lock lock{mutex_};
   stage_ = stage;
+}
+
+auto PushChannel::websocket_failure(platform::WebSocketError error) noexcept
+    -> std::string_view {
+  using E = platform::WebSocketError;
+  switch (error) {
+    case E::cancelled:
+      return "cancelled";
+    case E::timed_out:
+      return "timed out";
+    case E::invalid_url:
+      return "invalid url";
+    case E::tls_trust_failed:
+      return "tls trust failed";
+    case E::proxy_failed:
+      return "proxy failed";
+    case E::disconnected:
+      return "disconnected";
+    case E::protocol_error:
+      return "protocol error";
+    case E::message_too_large:
+      return "message too large";
+    case E::unsupported:
+      return "websocket unsupported";
+    case E::backend_failure:
+      return "backend failure";
+  }
+  return "unknown";
 }
 
 void PushChannel::note(const std::string& text) const {

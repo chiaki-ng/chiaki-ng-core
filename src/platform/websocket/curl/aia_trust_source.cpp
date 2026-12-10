@@ -210,11 +210,21 @@ auto AiaTrustSource::select() -> std::unique_ptr<AiaTrustSource> {
   trust.roots = AiaChain::native_roots();
   if (!trust.roots.empty())
     return std::make_unique<NativeStore>(std::move(trust));
-  // libcurl built without a CA bundle (as nixpkgs builds it) verifies against
-  // OpenSSL's default paths.
+  // An OpenSSL libcurl built with neither a CA file nor a CA directory (as
+  // nixpkgs builds it, with --with-ca-fallback) verifies against OpenSSL's
+  // default paths. The platform's CMake turns this off where libcurl verifies
+  // otherwise, such as through SecTrust on Apple.
+#if !defined(LIBCHIAKING_CURL_AIA_DEFAULT_PATHS)
+  const bool openssl_defaults = false;
+#else
+  const bool openssl_defaults =
+      file == nullptr && path == nullptr &&
+      (backend_named(backend, "OpenSSL") || backend_named(backend, "LibreSSL") ||
+       backend_named(backend, "BoringSSL") || backend_named(backend, "quictls") ||
+       backend_named(backend, "AWS-LC"));
+#endif
+  if (!openssl_defaults) return std::make_unique<Unavailable>();
   AiaTrust defaults = AiaChain::default_locations();
-  if (!located_trust.ca_path.empty())
-    defaults.ca_path = std::move(located_trust.ca_path);
   if (defaults.ca_file.empty() && defaults.ca_path.empty())
     return std::make_unique<Unavailable>();
   return std::make_unique<DefaultPaths>(std::move(defaults));

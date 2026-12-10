@@ -6,12 +6,14 @@
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <limits>
 #include <memory>
 #include <system_error>
+#include <utility>
 
 namespace libchiaking::platform::detail {
 class AiaChain::Certificates {
@@ -194,23 +196,39 @@ auto AiaChain::recover_intermediates(std::span<const std::byte> leaf_der,
 }
 
 auto AiaChain::default_locations() -> AiaTrust {
-  const auto existing = [](const char* variable, const char* fallback,
-                           std::filesystem::file_type type) -> std::string {
-    const char* chosen = std::getenv(variable);
-    if (chosen == nullptr || *chosen == '\0') chosen = fallback;
+  const auto chosen = [](const char* variable,
+                         const char* fallback) -> std::string {
+    const char* value = std::getenv(variable);
+    if (value == nullptr || *value == '\0') value = fallback;
+    return value != nullptr ? std::string(value) : std::string{};
+  };
+  const auto is = [](const std::string& location,
+                     std::filesystem::file_type type) {
     std::error_code error;
-    return chosen != nullptr &&
-                   std::filesystem::status(chosen, error).type() == type
-               ? std::string(chosen)
-               : std::string{};
+    return !location.empty() &&
+           std::filesystem::status(location, error).type() == type;
   };
   AiaTrust trust;
-  trust.ca_file =
-      existing(X509_get_default_cert_file_env(), X509_get_default_cert_file(),
-               std::filesystem::file_type::regular);
-  trust.ca_path =
-      existing(X509_get_default_cert_dir_env(), X509_get_default_cert_dir(),
-               std::filesystem::file_type::directory);
+  if (auto file = chosen(X509_get_default_cert_file_env(),
+                         X509_get_default_cert_file());
+      is(file, std::filesystem::file_type::regular))
+    trust.ca_file = std::move(file);
+  // Like OpenSSL, the directory may be a list, separated by ';' where paths
+  // use '\\' and by ':' elsewhere; keep it when any entry exists.
+  constexpr char separator =
+      std::filesystem::path::preferred_separator == '\\' ? ';' : ':';
+  const auto directories = chosen(X509_get_default_cert_dir_env(),
+                                  X509_get_default_cert_dir());
+  for (std::size_t start = 0; start <= directories.size();) {
+    const auto end = std::min(directories.find(separator, start),
+                              directories.size());
+    if (is(directories.substr(start, end - start),
+           std::filesystem::file_type::directory)) {
+      trust.ca_path = directories;
+      break;
+    }
+    start = end + 1;
+  }
   return trust;
 }
 

@@ -118,7 +118,8 @@ class AiaChain {
   /// aia_chain.cpp and aia_chain_mbedtls.cpp.
   ///
   /// @return The locations that exist as `ca_file` and `ca_path`, each empty
-  ///     when it does not; both empty under mbedTLS.
+  ///     when it does not; a directory list is kept whole when any of its
+  ///     entries exists. Both empty under mbedTLS.
   static auto default_locations() -> AiaTrust;
 
  private:

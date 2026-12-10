@@ -5,11 +5,38 @@
 #include "src/core/psn/rest/error_reply.hpp"
 #include "src/core/utils/json/ps_reply.hpp"
 
+#include <mutex>
 #include <span>
 #include <string>
 #include <utility>
 
 namespace libchiaking::psn::rest {
+
+namespace {
+
+struct PreferredLanguage {
+  std::mutex lock;
+  std::string tag;
+};
+
+auto preferred() -> PreferredLanguage& {
+  static PreferredLanguage shared;
+  return shared;
+}
+
+}  // namespace
+
+void Trophies::prefer_language(std::string language) {
+  auto& shared = preferred();
+  const std::scoped_lock held{shared.lock};
+  shared.tag = std::move(language);
+}
+
+auto Trophies::preferred_language() -> std::string {
+  auto& shared = preferred();
+  const std::scoped_lock held{shared.lock};
+  return shared.tag;
+}
 
 struct Trophies::Wire {
   template <class Value>
@@ -185,6 +212,8 @@ auto Trophies::asked(const net::http::Endpoint& endpoint, net::http::Query url)
     -> Expected<Reply, AskedError> {
   net::http::Request request{endpoint, std::move(url)};
   request.authorize(token_).header("Accept", "application/json");
+  if (auto language = preferred_language(); !language.empty())
+    request.header("Accept-Language", std::string_view{language});
   return AskedError::checked_reply<Reply>(client_.send(std::move(request)),
                                           token_.view());
 }

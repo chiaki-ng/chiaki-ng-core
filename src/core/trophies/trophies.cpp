@@ -1,6 +1,7 @@
 #include "libchiaking/detail/trophies/trophies.hpp"
 
 #include "src/core/net/transport/http/sleep_waiter.hpp"
+#include "src/core/psn/rest/trophy/trophies.hpp"
 #include "src/core/trophies/trophies_core.hpp"
 
 #include <libchiaking/platform/diagnostics/provider.hpp>
@@ -64,5 +65,9 @@ void Trophies::start_over(users::PsUser& user) {
 }
 
 void Trophies::forget(AccountId account) { core_->read().forget(account); }
+
+void Trophies::prefer_language(std::string_view language) {
+  psn::rest::Trophies::prefer_language(std::string{language});
+}
 
 }  // namespace libchiaking::trophies

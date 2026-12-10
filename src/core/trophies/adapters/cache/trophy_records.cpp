@@ -1,5 +1,6 @@
 #include "src/core/trophies/adapters/cache/trophy_records.hpp"
 
+#include "src/core/psn/rest/trophy/trophies.hpp"
 #include "src/core/utils/json/json.hpp"
 #include "src/core/utils/text/ascii.hpp"
 #include "src/core/utils/timing/wall_milliseconds.hpp"
@@ -316,6 +317,16 @@ auto TrophyRecords::played_leaf(const NpTitleId& title) -> std::string {
   return lowered_leaf("played-", title.text());
 }
 
+auto TrophyRecords::in_language(std::string_view kind) -> std::string {
+  std::string record{kind};
+  const std::string language = psn::rest::Trophies::preferred_language();
+  if (!language.empty()) {
+    record += '@';
+    record += language;
+  }
+  return record;
+}
+
 template <class Body>
 auto TrophyRecords::read(AccountId account, std::string_view kind,
                          std::string_view leaf) -> std::optional<Kept<Body>> {
@@ -329,7 +340,7 @@ auto TrophyRecords::read(AccountId account, std::string_view kind,
           envelope,
           std::string_view{reinterpret_cast<const char*>(bytes.data()),
                            bytes.size()}) ||
-      envelope.record != kind || envelope.schema != schema ||
+      envelope.record != in_language(kind) || envelope.schema != schema ||
       envelope.account != account.decimal()) {
     static_cast<void>(store_.erase(*name));
     return std::nullopt;
@@ -344,7 +355,7 @@ void TrophyRecords::write(AccountId account, std::string_view kind,
   const auto name = name_of(account, leaf);
   if (!name) return;
   const Wire::Envelope<Body> envelope{
-      .record = std::string{kind},
+      .record = in_language(kind),
       .schema = schema,
       .written_at_ms = timing::milliseconds_of(now()),
       .account = account.decimal(),

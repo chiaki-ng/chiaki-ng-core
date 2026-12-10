@@ -40,6 +40,21 @@ TEST_F(RestTrophySummary, IsReadWithTheBearer) {
   EXPECT_EQ(authorization(), "Bearer " + std::string{token});
 }
 
+TEST_F(RestTrophySummary, AsksForNoLanguageByDefault) {
+  answers(Reply{200, std::string{reply}});
+  ASSERT_TRUE(trophies.summary());
+  EXPECT_EQ(rig.fake.seen.back().header("Accept-Language"), "");
+}
+
+TEST_F(RestTrophySummary, AsksForThePreferredLanguage) {
+  libchiaking::psn::rest::Trophies::prefer_language("pt-BR");
+  answers(Reply{200, std::string{reply}});
+  const auto summary = trophies.summary();
+  libchiaking::psn::rest::Trophies::prefer_language({});
+  ASSERT_TRUE(summary);
+  EXPECT_EQ(rig.fake.seen.back().header("Accept-Language"), "pt-BR");
+}
+
 TEST_F(RestTrophySummary, IsMalformedWithoutALevel) {
   answers(Reply{200, R"({"accountId":"1"})"});
   const auto summary = trophies.summary();

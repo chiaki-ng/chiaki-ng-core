@@ -140,6 +140,7 @@ class TrophyRecords {
   /// @param prefix The leaf's start.
   /// @param id The id.
   /// @return The leaf.
+  static auto in_language(std::string_view kind) -> std::string;
   static auto lowered_leaf(std::string_view prefix, std::string_view id)
       -> std::string;
   /// @brief Reads and checks an envelope.

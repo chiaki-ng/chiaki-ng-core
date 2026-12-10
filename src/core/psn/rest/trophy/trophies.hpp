@@ -237,6 +237,15 @@ class Trophies {
   /// @param token The bearer token to sign them with.
   Trophies(net::http::Client& client, auth::BearerToken token) noexcept;
 
+  /// @brief Sets the language every later request asks PSN to answer in,
+  /// sent as `Accept-Language`, such as `pt-BR`. Empty sends no header, so
+  /// PSN answers in the account's own language.
+  ///
+  /// @param language The language tag.
+  static void prefer_language(std::string language);
+  /// @brief The language set with prefer_language(); empty when none.
+  static auto preferred_language() -> std::string;
+
   /// @brief Reads the account's trophy summary.
   ///
   /// GET `/api/trophy/v1/users/me/trophySummary`.

@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace libchiaking {
@@ -234,6 +235,15 @@ class Trophies {
   ///
   /// @param account The account to forget.
   void forget(AccountId account);
+
+  /// @brief Sets the language trophy names and descriptions are asked for in,
+  /// sent to PSN as `Accept-Language`, such as `pt-BR`.
+  ///
+  /// Empty asks for nothing, so PSN answers in the account's own language.
+  /// Kept answers are not discarded; call start_over() for that.
+  ///
+  /// @param language The language tag.
+  static void prefer_language(std::string_view language);
 
   /// @brief The service's working parts, defined inside the library.
   class Core;

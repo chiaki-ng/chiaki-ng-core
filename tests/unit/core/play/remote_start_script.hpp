@@ -421,7 +421,7 @@ class ScriptWebSocket final : public platform::WebSocketProvider {
   auto connect(const platform::WebSocketRequest& request,
                const platform::StopToken&)
       -> libchiaking::Expected<std::unique_ptr<platform::WebSocketConnection>,
-                               platform::WebSocketError> override {
+                               platform::WebSocketFailure> override {
     EXPECT_TRUE(!request.headers.empty() &&
                 request.headers.front().value.view() ==
                     "Bearer SYNTHETIC_TEST_TOKEN")

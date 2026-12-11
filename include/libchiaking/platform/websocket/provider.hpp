@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include <libchiaking/detail/expected.hpp>
@@ -131,6 +133,65 @@ enum class WebSocketError : std::uint8_t {
   backend_failure,
 };
 
+/// @brief Why WebSocketProvider::connect failed, with what the backend saw.
+///
+/// The reason is what callers branch on. The HTTP status and the backend's
+/// text are for diagnostics only and are empty when the backend has nothing
+/// to report.
+class WebSocketFailure {
+ public:
+  /// @brief A failure with no backend detail.
+  ///
+  /// Implicit so that a provider can return a bare WebSocketError.
+  ///
+  /// @param reason Why the connect failed.
+  WebSocketFailure(WebSocketError reason) noexcept : reason_(reason) {}
+
+  /// @brief A failure with what the backend reported.
+  ///
+  /// @param reason Why the connect failed.
+  /// @param http_status The status of the server's handshake reply, or 0 when
+  ///     no reply arrived.
+  /// @param detail The backend's own description, such as its error code and
+  ///     message. May be empty.
+  WebSocketFailure(WebSocketError reason, std::uint16_t http_status,
+                   std::string detail) noexcept
+      : reason_(reason), http_status_(http_status), detail_(std::move(detail)) {}
+
+  /// @brief Why the connect failed.
+  /// @return The reason callers branch on.
+  [[nodiscard]] auto reason() const noexcept -> WebSocketError {
+    return reason_;
+  }
+
+  /// @brief The status of the server's handshake reply.
+  /// @return The HTTP status, or 0 when no reply arrived.
+  [[nodiscard]] auto http_status() const noexcept -> std::uint16_t {
+    return http_status_;
+  }
+
+  /// @brief The backend's own description of the failure.
+  /// @return The text, valid while this failure lives; empty when the
+  ///     backend gave none.
+  [[nodiscard]] auto detail() const noexcept -> std::string_view {
+    return detail_;
+  }
+
+  /// @brief Compares the reason only.
+  /// @param failure The failure.
+  /// @param reason The reason to compare with.
+  /// @return Whether the failure has that reason.
+  friend auto operator==(const WebSocketFailure& failure,
+                         WebSocketError reason) noexcept -> bool {
+    return failure.reason_ == reason;
+  }
+
+ private:
+  WebSocketError reason_;
+  std::uint16_t http_status_{};
+  std::string detail_;
+};
+
 /// @brief One open WebSocket connection, used by the library to receive
 /// messages only.
 ///
@@ -237,7 +298,9 @@ class WebSocketProvider {
   ///     provider copies what the connection needs later.
   /// @param stop_token Cancels the connection attempt when stopped. It is not
   ///     kept; each WebSocketConnection::receive takes its own token.
-  /// @return An open connection owned by the caller.
+  /// @return An open connection owned by the caller, or a WebSocketFailure
+  ///     carrying one of the reasons below and, when the backend has them, the
+  ///     handshake's HTTP status and the backend's own error text.
   /// @retval WebSocketError::cancelled The stop token was stopped.
   /// @retval WebSocketError::timed_out The connect timeout elapsed.
   /// @retval WebSocketError::invalid_url The URL was rejected.
@@ -251,7 +314,7 @@ class WebSocketProvider {
   /// @retval WebSocketError::backend_failure Any other failure.
   [[nodiscard]] virtual auto connect(const WebSocketRequest& request,
                                      const StopToken& stop_token)
-      -> Expected<std::unique_ptr<WebSocketConnection>, WebSocketError> = 0;
+      -> Expected<std::unique_ptr<WebSocketConnection>, WebSocketFailure> = 0;
 };
 
 }  // namespace libchiaking::platform

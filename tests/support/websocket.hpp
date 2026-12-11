@@ -20,7 +20,7 @@ class RefusingWebSocket final
                const libchiaking::platform::StopToken& stop)
       -> libchiaking::Expected<
           std::unique_ptr<libchiaking::platform::WebSocketConnection>,
-          libchiaking::platform::WebSocketError> override {
+          libchiaking::platform::WebSocketFailure> override {
     ++connects;
     if (error_) return libchiaking::unexpected(*error_);
     return libchiaking::unexpected(

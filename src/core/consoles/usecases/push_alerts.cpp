@@ -96,9 +96,14 @@ auto PushAlerts::open(users::PsUser& user, net::http::Client& http,
   if (!connection) {
     if (connection.error() == platform::WebSocketError::cancelled)
       return unexpected(users::Unanswered::cancelled());
+    const auto& failure = connection.error();
     note("[ALERTS] push channel to " + server.value().fqdn + " failed: " +
-         std::string{websocket_failure(connection.error())});
-    return unexpected(users::Unanswered{Reason::unavailable});
+         std::string{websocket_failure(failure.reason())} + ", HTTP " +
+         std::to_string(failure.http_status()) +
+         (failure.detail().empty() ? std::string{}
+                                   : ", " + std::string{failure.detail()}));
+    return unexpected(
+        users::Unanswered{Reason::unavailable, failure.http_status()});
   }
   return std::move(connection.value());
 }

@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <deque>
+#include <format>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -69,6 +70,23 @@ class ActiveWebSocketConnection final : public WebSocketConnection {
       -> WebSocketError {
     if (code == CURLE_NOT_BUILT_IN) return WebSocketError::unsupported;
     return curl_detail::failure_of<WebSocketError>(code);
+  }
+
+  [[nodiscard]] static auto connect_failure(WebSocketError reason, CURL* curl,
+                                            CURLcode code,
+                                            std::string_view error_text,
+                                            bool aia_retried)
+      -> WebSocketFailure {
+    long status = 0;
+    if (curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status) != CURLE_OK ||
+        status < 0 || status > std::numeric_limits<std::uint16_t>::max())
+      status = 0;
+    auto detail = std::format("curl {} {}", static_cast<int>(code),
+                              curl_easy_strerror(code));
+    if (!error_text.empty()) detail += std::format(": {}", error_text);
+    if (aia_retried) detail += " (after an aia retry)";
+    return WebSocketFailure{reason, static_cast<std::uint16_t>(status),
+                            std::move(detail)};
   }
 
   using Instant = std::chrono::microseconds;
@@ -497,7 +515,7 @@ class ActiveWebSocketConnection final : public WebSocketConnection {
                                     const AiaCacheSlot& aia,
                                     const WebSocketRequest& request,
                                     const platform::StopToken& stop_token)
-      -> Expected<std::unique_ptr<WebSocketConnection>, WebSocketError>;
+      -> Expected<std::unique_ptr<WebSocketConnection>, WebSocketFailure>;
 
   ActiveWebSocketConnection(ThreadingProvider& threading,
                             const ClockProvider& clock,
@@ -613,7 +631,7 @@ CurlWebSocketProvider::CurlWebSocketProvider(ThreadingProvider& threading,
 
 auto CurlWebSocketProvider::connect(const WebSocketRequest& request,
                                     const platform::StopToken& stop_token)
-    -> Expected<std::unique_ptr<WebSocketConnection>, WebSocketError> {
+    -> Expected<std::unique_ptr<WebSocketConnection>, WebSocketFailure> {
   return ActiveWebSocketConnection::connect(
       threading_, clock_,
       ActiveWebSocketConnection::AiaCacheSlot{intermediates_guard_,
@@ -626,10 +644,11 @@ auto ActiveWebSocketConnection::connect(ThreadingProvider& threading,
                                         const AiaCacheSlot& aia,
                                         const WebSocketRequest& request,
                                         const platform::StopToken& stop_token)
-    -> Expected<std::unique_ptr<WebSocketConnection>, WebSocketError> {
+    -> Expected<std::unique_ptr<WebSocketConnection>, WebSocketFailure> {
   try {
     if (!curl_detail::ready())
-      return unexpected(WebSocketError::backend_failure);
+      return unexpected(WebSocketFailure{WebSocketError::backend_failure, 0,
+                                         "libcurl is not initialised"});
     if (stop_token.stop_requested())
       return unexpected(WebSocketError::cancelled);
     const auto valid_url = validate_url(request.url.view());
@@ -664,6 +683,7 @@ auto ActiveWebSocketConnection::connect(ThreadingProvider& threading,
     struct Attempt {
       CurlHandle curl;
       CURLcode result;
+      std::string error_text;
     };
     const auto url = curl_detail::terminated(request.url.view());
 #if LIBCHIAKING_CURL_AIA
@@ -719,8 +739,12 @@ auto ActiveWebSocketConnection::connect(ThreadingProvider& threading,
           return unexpected(WebSocketError::tls_trust_failed);
       }
 #endif
+      std::array<char, CURL_ERROR_SIZE> error_buffer{};
+      if (set(CURLOPT_ERRORBUFFER, error_buffer.data()) != CURLE_OK)
+        return unexpected(WebSocketError::backend_failure);
       const CURLcode result = curl_easy_perform(curl.get());
-      if (set(CURLOPT_HTTPHEADER, static_cast<curl_slist*>(nullptr)) !=
+      if (set(CURLOPT_ERRORBUFFER, static_cast<char*>(nullptr)) != CURLE_OK ||
+          set(CURLOPT_HTTPHEADER, static_cast<curl_slist*>(nullptr)) !=
               CURLE_OK ||
           set(CURLOPT_TIMEOUT_MS, 0L) != CURLE_OK ||
           set(CURLOPT_XFERINFOFUNCTION,
@@ -728,9 +752,11 @@ auto ActiveWebSocketConnection::connect(ThreadingProvider& threading,
           set(CURLOPT_XFERINFODATA, static_cast<void*>(nullptr)) != CURLE_OK ||
           set(CURLOPT_NOPROGRESS, 1L) != CURLE_OK)
         return unexpected(WebSocketError::backend_failure);
-      return Attempt{std::move(curl), result};
+      return Attempt{std::move(curl), result,
+                     std::string{error_buffer.data()}};
     };
 
+    bool aia_retried = false;
 #if LIBCHIAKING_CURL_AIA
     const bool aia_usable = aia_source && aia_source->available();
     auto bundle = aia_usable ? aia_bundle(aia, *aia_source) : std::nullopt;
@@ -750,6 +776,7 @@ auto ActiveWebSocketConnection::connect(ThreadingProvider& threading,
       if (bundle) {
         attempted = attempt(&*bundle);
         if (!attempted) return unexpected(attempted.error());
+        aia_retried = true;
       }
     }
 #endif
@@ -758,10 +785,14 @@ auto ActiveWebSocketConnection::connect(ThreadingProvider& threading,
     if (result != CURLE_OK) {
       if (result == CURLE_ABORTED_BY_CALLBACK && stop_token.stop_requested())
         return unexpected(WebSocketError::cancelled);
-      if (result == CURLE_URL_MALFORMAT &&
-          tls.proxy_policy == HttpProxyPolicy::explicit_proxy)
-        return unexpected(WebSocketError::proxy_failed);
-      return unexpected(map_curl_error(result));
+      const auto reason = result == CURLE_URL_MALFORMAT &&
+                                  tls.proxy_policy ==
+                                      HttpProxyPolicy::explicit_proxy
+                              ? WebSocketError::proxy_failed
+                              : map_curl_error(result);
+      return unexpected(connect_failure(reason, curl.get(), result,
+                                        attempted.value().error_text,
+                                        aia_retried));
     }
 
     auto connection = CurlWebSocketConnection::create(
@@ -772,7 +803,8 @@ auto ActiveWebSocketConnection::connect(ThreadingProvider& threading,
     auto active = std::make_unique<ActiveWebSocketConnection>(
         threading, clock, std::move(connection).value());
     if (!active->start(threading))
-      return unexpected(WebSocketError::backend_failure);
+      return unexpected(WebSocketFailure{WebSocketError::backend_failure, 0,
+                                         "the receive thread did not start"});
     return std::unique_ptr<WebSocketConnection>{std::move(active)};
   } catch (...) {
     return unexpected(WebSocketError::backend_failure);

@@ -395,7 +395,7 @@ class TranscribingWebSocket final : public platform::WebSocketProvider {
   [[nodiscard]] auto connect(const platform::WebSocketRequest& request,
                              const platform::StopToken& stop)
       -> libchiaking::Expected<std::unique_ptr<platform::WebSocketConnection>,
-                               platform::WebSocketError> override {
+                               platform::WebSocketFailure> override {
     transcript_.websocket(request);
     return inner_.connect(request, stop);
   }

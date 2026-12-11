@@ -205,7 +205,7 @@ class FlowWebSocket final : public platform::WebSocketProvider {
   auto connect(const platform::WebSocketRequest& request,
                const platform::StopToken& stop)
       -> libchiaking::Expected<std::unique_ptr<platform::WebSocketConnection>,
-                               platform::WebSocketError> override {
+                               platform::WebSocketFailure> override {
     EXPECT_FALSE(stop.stop_requested());
     EXPECT_EQ(http_.order, std::vector<std::string>{"fqdn"});
     EXPECT_FALSE(request.headers.empty());

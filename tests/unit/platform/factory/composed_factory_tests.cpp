@@ -124,7 +124,7 @@ class ComposedFactory : public ::testing::Test {
    public:
     auto connect(const platform::WebSocketRequest&, const platform::StopToken&)
         -> Expected<std::unique_ptr<platform::WebSocketConnection>,
-                    platform::WebSocketError> override {
+                    platform::WebSocketFailure> override {
       return std::unique_ptr<platform::WebSocketConnection>{};
     }
   };

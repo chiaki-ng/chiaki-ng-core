@@ -30,7 +30,8 @@ class LoopbackWebSocketServer {
     keepalive,
     missing_pong,
     flood,
-    byte_flood
+    byte_flood,
+    refused
   };
 
   explicit LoopbackWebSocketServer(Mode mode = Mode::fragmented) : mode_(mode) {
@@ -307,6 +308,14 @@ class LoopbackWebSocketServer {
     auto accepted = listener_->accept();
     if (!accepted) return;
     auto socket = std::move(accepted).value();
+    if (mode_ == Mode::refused) {
+      succeeded_ = receive_handshake(*poller.value(), *socket) &&
+                   send_all(*poller.value(), *socket,
+                            std::string_view{"HTTP/1.1 401 Unauthorized\r\n"
+                                             "Content-Length: 0\r\n\r\n"});
+      (void)socket->close();
+      return;
+    }
     if (!receive_handshake(*poller.value(), *socket) ||
         !send_handshake(*poller.value(), *socket))
       return;

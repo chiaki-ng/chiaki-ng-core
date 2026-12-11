@@ -65,7 +65,7 @@ class PushServer final : public libchiaking::platform::WebSocketProvider {
                const libchiaking::platform::StopToken&)
       -> libchiaking::Expected<
           std::unique_ptr<libchiaking::platform::WebSocketConnection>,
-          libchiaking::platform::WebSocketError> override {
+          libchiaking::platform::WebSocketFailure> override {
     url = std::string{request.url.view()};
     for (const auto& header : request.headers)
       headers.emplace_back(header.name, std::string{header.value.view()});

@@ -328,8 +328,8 @@ class LinkFailure {
   auto action_url() const -> std::string_view;
   /// @brief Gives the service's own message.
   ///
-  /// @return The cloud launch's detail or the reported reason's; empty
-  ///     otherwise.
+  /// @return The cloud launch's detail, the reported reason's, or the PSN
+  ///     push backend's own text; empty otherwise.
   auto message() const -> std::string_view;
   /// @brief Gives the quit reason the failure implies.
   ///

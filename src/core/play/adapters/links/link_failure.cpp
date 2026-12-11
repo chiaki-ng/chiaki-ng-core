@@ -234,6 +234,7 @@ auto LinkFailure::action_url() const -> std::string_view {
 
 auto LinkFailure::message() const -> std::string_view {
   if (const auto* launch = as<LaunchFailure>()) return launch->detail();
+  if (const auto* psn = as<PsnFailure>()) return psn->detail();
   if (const auto* reason = as<EndReason>()) return reason->detail();
   return {};
 }

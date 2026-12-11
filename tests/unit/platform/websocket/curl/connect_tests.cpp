@@ -1,4 +1,5 @@
 #include "tests/support/stop_states.hpp"
+#include "tests/unit/platform/websocket/curl/loopback_websocket_server.hpp"
 #include "tests/unit/platform/websocket/curl/rig.hpp"
 
 #include <gtest/gtest.h>
@@ -27,6 +28,17 @@ TEST_F(CurlWebSocketConnect, IsCancelledWhenItsStopIsAlreadyRaised) {
   const auto stopped = provider.connect(request, cancelled);
   ASSERT_FALSE(stopped);
   EXPECT_EQ(stopped.error(), WebSocketError::cancelled);
+}
+
+TEST_F(CurlWebSocketConnect, KeepsTheStatusAndTextOfARefusedUpgrade) {
+  LoopbackWebSocketServer server(LoopbackWebSocketServer::Mode::refused);
+  ASSERT_TRUE(server.ready());
+  const auto refused = provider.connect(request_for(server, 1024), {});
+  server.join();
+  ASSERT_FALSE(refused);
+  EXPECT_EQ(refused.error().http_status(), 401);
+  EXPECT_TRUE(refused.error().detail().starts_with("curl "));
+  EXPECT_NE(refused.error().detail().find("401"), std::string_view::npos);
 }
 
 }  // namespace

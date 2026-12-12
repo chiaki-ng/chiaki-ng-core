@@ -5,11 +5,24 @@
 #include <array>
 #include <compare>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
 
 namespace libchiaking::catalog {
+
+/// @brief The box an image is scaled to fit inside, in pixels. Plain data.
+///
+/// The image keeps its aspect ratio, so it may come back smaller than the box
+/// on one side. It is never cropped, and art smaller than the box is scaled
+/// up to it.
+struct ImageBox {
+  /// @brief Widest the image may be.
+  std::uint16_t width{};
+  /// @brief Tallest the image may be; nothing to bound only the width.
+  std::optional<std::uint16_t> height{};
+};
 
 /// @brief An address guaranteed to point at one of PS's content hosts.
 ///
@@ -48,6 +61,20 @@ class ContentUrl {
   /// @return The address text, valid while this object lives.
   auto url() const noexcept -> const std::string& { return url_; }
 
+  /// @brief The address of this image scaled to fit a box. Never blocks.
+  ///
+  /// Only Host::resizing_origin is asked for a size. Asked, it re-encodes the
+  /// image as JPEG, or as PNG when it has transparency, whatever format it
+  /// was stored in. Asked for no size, it returns the file as uploaded, which
+  /// for many PS4 trophy icons is WebP or AVIF.
+  ///
+  /// @param box The box to fit.
+  /// @return The sized address; this address unchanged when it is on another
+  ///     host, already carries a query, either side of the box is zero, or
+  ///     the sized address would be longer than url_limit.
+  auto sized(ImageBox box) const -> ContentUrl
+    requires requires { Host::resizing_origin; };
+
   /// @brief Compares the addresses byte for byte.
   friend auto operator==(const ContentUrl&, const ContentUrl&)
       -> bool = default;
@@ -76,6 +103,13 @@ struct ImageHost {
       "https://gs2-sec.ww.prod.dl.playstation.net/",
       "https://psnobj.prod.dl.playstation.net/",
   };
+  /// @brief The one origin that scales and re-encodes an image when asked for
+  /// a size.
+  ///
+  /// It is Akamai Image Manager in front of PS's image storage, so what it
+  /// does with a size is PS's Akamai policy and can change without notice.
+  static constexpr std::string_view resizing_origin =
+      "https://image.api.playstation.com/";
   /// @brief Longest address accepted, in bytes.
   static constexpr std::size_t url_limit = 512;
   /// @brief Largest image, in bytes, that is accepted and cached.

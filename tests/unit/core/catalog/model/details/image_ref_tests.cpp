@@ -10,8 +10,20 @@
 namespace catalog_test {
 namespace {
 
+using libchiaking::catalog::ImageBox;
 using libchiaking::catalog::ImageRef;
 using libchiaking::catalog::TrailerRef;
+
+constexpr std::string_view ps4_trophy_icon =
+    "https://image.api.playstation.com/trophy/np/NPWR00001_00_00/"
+    "0000000000000000000000000000000000000000.PNG";
+
+template <class Ref>
+concept Sizable = requires(const Ref& ref) { ref.sized(ImageBox{}); };
+
+auto sized(std::string_view url, ImageBox box) -> std::string {
+  return ImageRef::at(url)->sized(box).url();
+}
 
 TEST(GameImageRef, AdmitsPsImageHosts) {
   EXPECT_TRUE(ImageRef::at(DetailsRig::concept_logo));
@@ -56,6 +68,35 @@ TEST(GameImageRef, RefusesAnythingElse) {
 TEST(GameImageRef, RefusesAnOverlongAddress) {
   EXPECT_FALSE(ImageRef::at("https://image.api.playstation.com/" +
                             std::string(600, 'a')));
+}
+
+TEST(GameImageRef, AsksTheResizingHostForABox) {
+  EXPECT_EQ(sized(ps4_trophy_icon, {.width = 240, .height = 240}),
+            std::string{ps4_trophy_icon} + "?w=240&h=240");
+  EXPECT_EQ(sized(DetailsRig::concept_logo, {.width = 440}),
+            std::string{DetailsRig::concept_logo} + "?w=440");
+}
+
+TEST(GameImageRef, LeavesAnAddressItCannotSizeAlone) {
+  const std::string already_sized = std::string{ps4_trophy_icon} + "?w=64";
+  const std::string near_limit = "https://image.api.playstation.com/" +
+                                 std::string(ImageRef::url_limit - 40, 'a');
+  for (const std::string_view unsized :
+       {std::string_view{already_sized}, std::string_view{near_limit},
+        std::string_view{"https://psnobj.prod.dl.playstation.net/psnobj/"
+                         "NPWR00000_00/icon.png"},
+        std::string_view{"https://vulcan.dl.playstation.net/ap/rnd/a.png"}})
+    EXPECT_EQ(sized(unsized, {.width = 240, .height = 240}), unsized)
+        << unsized;
+  EXPECT_EQ(sized(ps4_trophy_icon, {.width = 0, .height = 240}),
+            ps4_trophy_icon);
+  EXPECT_EQ(sized(ps4_trophy_icon, {.width = 240, .height = 0}),
+            ps4_trophy_icon);
+}
+
+TEST(GameTrailerRef, CannotBeSized) {
+  static_assert(Sizable<ImageRef>);
+  static_assert(!Sizable<TrailerRef>);
 }
 
 TEST(GameTrailerRef, AdmitsOnlyPsVideos) {

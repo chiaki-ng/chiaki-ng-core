@@ -105,6 +105,12 @@ class AiaChain {
   ///     runs out, or the platform has none to offer.
   static auto native_roots() -> std::vector<std::vector<std::byte>>;
 
+  /// @brief Writes certificates as one PEM bundle.
+  ///
+  /// Certificates that cannot be parsed are skipped.
+  ///
+  /// @param certificates The certificates in DER.
+  /// @return The bundle, or nothing when OpenSSL fails to write it.
   [[nodiscard]] static auto pem(
       std::span<const std::vector<std::byte>> certificates)
       -> std::optional<std::string>;

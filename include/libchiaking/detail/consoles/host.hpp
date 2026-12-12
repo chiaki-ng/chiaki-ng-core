@@ -72,24 +72,38 @@ class Host {
   ///
   /// @return True when the host is an IPv6 literal, false for an IPv4 literal
   /// or a host name.
-  auto is_ipv6() const noexcept -> bool { return ipv6_; }
+  auto is_ipv6() const noexcept -> bool { return kind_ == Kind::ipv6; }
+  /// @brief Whether the host is a name to resolve rather than an address.
+  ///
+  /// @return True for a host name, false for an IPv4 or IPv6 literal.
+  auto is_name() const noexcept -> bool { return kind_ == Kind::name; }
   /// @brief Whether a console of the given generation can be reached at this
   /// host.
   ///
   /// @param generation The console's generation.
   /// @return False only for an IPv6 literal and a PS4.
   auto reaches(Generation generation) const noexcept -> bool {
-    return !ipv6_ || generation == Generation::ps5;
+    return !is_ipv6() || generation == Generation::ps5;
   }
 
   /// @brief Compares the text.
   friend auto operator==(const Host&, const Host&) noexcept -> bool = default;
 
  private:
-  Host(std::string text, bool ipv6) noexcept
-      : text_(std::move(text)), ipv6_(ipv6) {}
+  /// @brief What a host's text holds.
+  enum class Kind : std::uint8_t {
+    /// @brief An IPv4 literal.
+    ipv4,
+    /// @brief An IPv6 literal.
+    ipv6,
+    /// @brief A host name.
+    name,
+  };
 
-  static auto ipv6_literal(std::string_view text) -> bool;
+  Host(std::string text, Kind kind) noexcept
+      : text_(std::move(text)), kind_(kind) {}
+
+  static auto kind_of(std::string_view text) -> Kind;
   static constexpr auto without_brackets(std::string_view text) noexcept
       -> std::string_view {
     if (text.size() >= 2 && text.front() == '[' && text.back() == ']')
@@ -98,7 +112,7 @@ class Host {
   }
 
   std::string text_;
-  bool ipv6_;
+  Kind kind_;
 };
 
 }  // namespace libchiaking::consoles

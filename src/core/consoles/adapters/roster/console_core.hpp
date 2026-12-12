@@ -163,8 +163,9 @@ class Console::Core {
   ///
   /// Firmware of the console's generation, a name that ranks at least as high
   /// as the held one, and an address this generation can use replace what is
-  /// held. The presence and running title are always replaced. Does nothing
-  /// for a forgotten console.
+  /// held, except that a held host name is kept, since it may resolve to a
+  /// different address later. The presence and running title are always
+  /// replaced. Does nothing for a forgotten console.
   ///
   /// @param firmware The firmware the console reported.
   /// @param name The name it stated, if any.

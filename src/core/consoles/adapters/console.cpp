@@ -137,7 +137,8 @@ auto Console::Core::seen(Firmware firmware,
     name_ = *name;
     changed = true;
   }
-  if (address.reaches(generation_) && last_address_ != address) {
+  if (address.reaches(generation_) && last_address_ != address &&
+      !(last_address_ && last_address_->is_name())) {
     last_address_ = address;
     changed = true;
   }

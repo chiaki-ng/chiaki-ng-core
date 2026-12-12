@@ -21,6 +21,7 @@ TEST(Host, KeepsAPrintableName) {
   ASSERT_TRUE(named);
   EXPECT_EQ(named.value().text(), "ps5.home.example");
   EXPECT_FALSE(named.value().is_ipv6());
+  EXPECT_TRUE(named.value().is_name());
   EXPECT_TRUE(named.value().reaches(Generation::ps4));
   EXPECT_TRUE(named.value().reaches(Generation::ps5));
 }
@@ -28,6 +29,12 @@ TEST(Host, KeepsAPrintableName) {
 TEST(Host, AcceptsAnIpv4AddressAndANameAtTheLimit) {
   EXPECT_TRUE(Host::create("192.168.1.20", Generation::ps4));
   EXPECT_TRUE(Host::create(std::string(Host::limit, 'a'), Generation::ps5));
+}
+
+TEST(Host, TellsALiteralFromAName) {
+  EXPECT_FALSE(Host::create("192.168.1.20", Generation::ps4).value().is_name());
+  EXPECT_FALSE(Host::create("[fe80::9%en0]", Generation::ps5).value().is_name());
+  EXPECT_TRUE(Host::create("myhome.ddns.net", Generation::ps5).value().is_name());
 }
 
 TEST(Host, RefusesAnEmptyName) {

@@ -60,5 +60,14 @@ TEST_F(ConsoleAddress, FollowsASighting) {
             host("192.168.1.77"));
 }
 
+TEST_F(ConsoleAddress, KeepsAHostNameThroughASighting) {
+  const auto ps5 = known.paired(*user, attic).value();
+  ASSERT_TRUE(ps5->moved_to(host("ps5.home.example")));
+  ASSERT_EQ(known.sighted(attic, "PS5-Attic", "203.0.113.7"), ps5);
+  EXPECT_EQ(ps5->last_address(), host("ps5.home.example"));
+  EXPECT_EQ(known.store.console(hardware_id(attic))->last_address,
+            host("ps5.home.example"));
+}
+
 }  // namespace
 }  // namespace consoles_test

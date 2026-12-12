@@ -51,7 +51,11 @@ class CurlWebSocketProvider final : public WebSocketProvider {
   /// @param request Where and how to connect. It is read during the call
   ///     only.
   /// @param stop_token Cancels the connection attempt when stopped.
-  /// @return An open connection owned by the caller.
+  /// @return An open connection owned by the caller, or a WebSocketFailure.
+  ///     When libcurl itself failed, the failure carries the HTTP status of
+  ///     the upgrade reply and a detail naming the libcurl code, its message
+  ///     and libcurl's error buffer, noting when a retry with fetched
+  ///     intermediate certificates was made.
   /// @retval WebSocketError::cancelled The stop token was stopped before or
   ///     during the attempt.
   /// @retval WebSocketError::timed_out WebSocketRequest::connect_timeout
@@ -77,7 +81,7 @@ class CurlWebSocketProvider final : public WebSocketProvider {
   [[nodiscard]] auto connect(const WebSocketRequest& request,
                              const StopToken& stop_token)
       -> Expected<std::unique_ptr<WebSocketConnection>,
-                  WebSocketError> override;
+                  WebSocketFailure> override;
 
  private:
   /// @brief Starts receive threads and makes locks.

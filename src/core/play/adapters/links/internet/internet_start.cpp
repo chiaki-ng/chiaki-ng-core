@@ -962,7 +962,7 @@ void InternetStart::leave_account_session() {
                       "backend={}",
                       std::to_underlying(error.kind),
                       std::to_underlying(error.push.kind),
-                      std::to_underlying(error.push.backend)));
+                      std::to_underlying(error.push.backend.reason())));
       break;
     }
     const auto type = notification.value().type();

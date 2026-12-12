@@ -96,6 +96,19 @@ TEST_F(LinkFailureOverPsn, NamesACancelledOpen) {
   EXPECT_TRUE(Failures::contains(stopped.sentence(), "cancelled"));
 }
 
+TEST_F(LinkFailureOverPsn, CarriesTheDetailOfARefusedPushConnect) {
+  const auto refused = open(
+      psn_remote_play::StartError{psn_remote_play::StartError::PushOpenFailed{
+          psn_remote_play::PushOpenError::ConnectFailed{
+              psn_remote_play::PushError{
+                  psn_remote_play::PushErrorKind::websocket_failure,
+                  libchiaking::platform::WebSocketFailure{
+                      libchiaking::platform::WebSocketError::backend_failure,
+                      401, "curl 22 refused"}}}}});
+  EXPECT_EQ(refused.http_status(), 401);
+  EXPECT_EQ(refused.message(), "curl 22 refused");
+}
+
 TEST_F(LinkFailureOverPsn, LacksAccessWhenThePushTokenIsRefused) {
   const auto unleased = open(
       psn_remote_play::StartError{psn_remote_play::StartError::PushOpenFailed{

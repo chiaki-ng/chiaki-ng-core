@@ -39,8 +39,9 @@ enum class PushErrorKind : std::uint8_t {
 struct PushError {
   /// @brief Why.
   PushErrorKind kind{};
-  /// @brief The WebSocket provider's error, for websocket_failure.
-  platform::WebSocketError backend{platform::WebSocketError::backend_failure};
+  /// @brief The WebSocket provider's failure, for websocket_failure, with the
+  /// handshake's HTTP status and the backend's own text when it connected.
+  platform::WebSocketFailure backend{platform::WebSocketError::backend_failure};
   /// @brief An acknowledgement's failure; read by callers, but nothing in
   /// the library sets it at present.
   std::optional<SessionError> acknowledgement{};

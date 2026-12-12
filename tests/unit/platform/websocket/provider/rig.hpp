@@ -67,7 +67,7 @@ class ScriptedProvider final : public libchiaking::platform::WebSocketProvider {
                const libchiaking::platform::StopToken& stop_token)
       -> libchiaking::Expected<
           std::unique_ptr<libchiaking::platform::WebSocketConnection>,
-          libchiaking::platform::WebSocketError> override {
+          libchiaking::platform::WebSocketFailure> override {
     captured_request_ = request.clone();
     captured_stop_requested_ = stop_token.stop_requested();
     if (captured_stop_requested_)

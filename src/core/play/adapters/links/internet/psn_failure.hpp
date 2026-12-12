@@ -61,6 +61,12 @@ class PsnFailure {
   ///
   /// @return The status; 0 when none.
   auto http_status() const noexcept -> std::uint16_t;
+  /// @brief Gives what the backend reported about the innermost cause.
+  ///
+  /// @return The WebSocket backend's own text for a push connection failure,
+  ///     such as the libcurl code and message; empty for any other cause.
+  ///     Valid while this failure lives.
+  auto detail() const noexcept -> std::string_view;
   /// @brief Reports whether the push connection refused the account's token,
   /// so the account lacks access.
   ///
@@ -129,7 +135,8 @@ class PsnFailure {
   /// @brief Gives a push error's HTTP status.
   ///
   /// @param error The error.
-  /// @return The acknowledgement's status; 0 otherwise.
+  /// @return The acknowledgement's status, or the WebSocket handshake's
+  ///     status for websocket_failure; 0 otherwise.
   static auto http_status(const psn::remote_play::PushError& error) noexcept
       -> std::uint16_t;
   /// @brief Gives a wait failure's HTTP status.
@@ -143,6 +150,34 @@ class PsnFailure {
   /// @return The inner failure's status; 0 otherwise.
   static auto http_status(const psn::remote_play::StartError& error) noexcept
       -> std::uint16_t;
+
+  /// @brief Gives what the backend reported about a session request error.
+  ///
+  /// @param error The error.
+  /// @return Always empty; session requests carry their detail in the HTTP
+  ///     status.
+  static auto detail(const psn::remote_play::SessionError& error) noexcept
+      -> std::string_view;
+  /// @brief Gives what the backend reported about a push channel error.
+  ///
+  /// @param error The error.
+  /// @return The WebSocket backend's text for websocket_failure; empty
+  ///     otherwise.
+  static auto detail(const psn::remote_play::PushError& error) noexcept
+      -> std::string_view;
+  /// @brief Gives what the backend reported about a failed notification wait.
+  ///
+  /// @param wait The wait.
+  /// @return The push channel's detail when the channel failed; empty
+  ///     otherwise.
+  static auto detail(const Wait& wait) noexcept -> std::string_view;
+  /// @brief Gives what the backend reported about a failed session start.
+  ///
+  /// @param error The error.
+  /// @return The push channel's detail when opening or waiting on it failed;
+  ///     empty otherwise.
+  static auto detail(const psn::remote_play::StartError& error) noexcept
+      -> std::string_view;
 
  private:
   /// @brief Finds the failure inside a start failure.

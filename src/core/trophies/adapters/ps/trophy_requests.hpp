@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -58,8 +59,10 @@ class TrophyRequests {
   ///     cancels them.
   /// @param user The user asking.
   /// @param pacer The pacer the requests wait on.
+  /// @param language The language the requests ask PSN to answer in, such as
+  ///     `pt-BR`; empty for the account's own.
   TrophyRequests(net::http::Client& http, users::PsUser& user,
-                 users::RequestPacer& pacer) noexcept;
+                 users::RequestPacer& pacer, std::string language) noexcept;
 
   /// @brief Reads the account's trophy summary.
   ///

@@ -15,6 +15,10 @@ auto PsnFailure::http_status() const noexcept -> std::uint16_t {
                     cause_);
 }
 
+auto PsnFailure::detail() const noexcept -> std::string_view {
+  return std::visit([](const auto& cause) { return detail(cause); }, cause_);
+}
+
 auto PsnFailure::lacks_access() const noexcept -> bool {
   using E = psn::remote_play::StartError;
   const auto* open = as<E>();
@@ -68,7 +72,7 @@ auto PsnFailure::describe(const psn::remote_play::PushError& error) noexcept
     case K::cancelled:
       return "the PSN push operation was interrupted";
     case K::websocket_failure:
-      switch (error.backend) {
+      switch (error.backend.reason()) {
         case platform::WebSocketError::timed_out:
           return "the PSN notification WebSocket timed out";
         case platform::WebSocketError::disconnected:
@@ -201,8 +205,10 @@ auto PsnFailure::http_status(
 
 auto PsnFailure::http_status(const psn::remote_play::PushError& error) noexcept
     -> std::uint16_t {
-  return error.acknowledgement ? error.acknowledgement->status
-                               : std::uint16_t{};
+  if (error.acknowledgement) return error.acknowledgement->status;
+  if (error.kind == psn::remote_play::PushErrorKind::websocket_failure)
+    return error.backend.http_status();
+  return {};
 }
 
 auto PsnFailure::http_status(const Wait& wait) noexcept -> std::uint16_t {
@@ -215,6 +221,35 @@ auto PsnFailure::http_status(const psn::remote_play::StartError& error) noexcept
     return std::visit([](const auto& cause) { return http_status(cause); },
                       *nested);
   return {};
+}
+
+auto PsnFailure::detail(const psn::remote_play::SessionError& error) noexcept
+    -> std::string_view {
+  (void)error;
+  return {};
+}
+
+auto PsnFailure::detail(const psn::remote_play::PushError& error) noexcept
+    -> std::string_view {
+  if (error.kind != psn::remote_play::PushErrorKind::websocket_failure)
+    return {};
+  return error.backend.detail();
+}
+
+auto PsnFailure::detail(const Wait& wait) noexcept -> std::string_view {
+  return wait.push ? detail(*wait.push) : std::string_view{};
+}
+
+auto PsnFailure::detail(const psn::remote_play::StartError& error) noexcept
+    -> std::string_view {
+  using E = psn::remote_play::StartError;
+  using P = psn::remote_play::PushOpenError;
+  if (const auto* wait = error.as<E::WaitFailed>())
+    return wait->push ? detail(*wait->push) : std::string_view{};
+  const auto* push_open = error.as<E::PushOpenFailed>();
+  const auto* connect =
+      push_open ? push_open->push_open.as<P::ConnectFailed>() : nullptr;
+  return connect ? detail(connect->push) : std::string_view{};
 }
 
 }  // namespace libchiaking::play

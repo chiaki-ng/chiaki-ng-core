@@ -49,7 +49,7 @@ class WebSocketRequestHandoff : public WebSocketValuesTest {
     request.subprotocol = "changed";
     request.tls_configuration.custom_ca_pem.clear();
     ASSERT_FALSE(connected.has_value());
-    error = connected.error();
+    error = connected.error().reason();
   }
 
   WebSocketRequest request;

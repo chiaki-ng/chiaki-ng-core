@@ -285,7 +285,7 @@ class ScriptedWebSocket final : public platform::WebSocketProvider {
   auto connect(const platform::WebSocketRequest& request,
                const platform::StopToken& stop)
       -> libchiaking::Expected<std::unique_ptr<platform::WebSocketConnection>,
-                               platform::WebSocketError> override {
+                               platform::WebSocketFailure> override {
     ++calls;
     EXPECT_FALSE(stop.stop_requested());
     EXPECT_EQ(request.url.view(),

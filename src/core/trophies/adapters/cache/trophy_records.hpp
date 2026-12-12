@@ -3,6 +3,8 @@
 /// record store between runs, one set of records per account.
 #pragma once
 
+#include "src/core/trophies/model/preferred_language.hpp"
+
 #include <libchiaking/detail/trophies/ids.hpp>
 #include <libchiaking/detail/trophies/title_sets.hpp>
 #include <libchiaking/detail/trophies/title_trophies.hpp>
@@ -53,8 +55,11 @@ class TrophyRecords {
   /// @param store Where the records are kept. Must outlive this object.
   /// @param wall_clock Device time records are stamped with. Must outlive
   ///     this object.
+  /// @param language The language answers are asked for in, noted in each
+  ///     record's kind. Must outlive this object.
   TrophyRecords(platform::RecordStore& store,
-                const platform::ClockProvider& wall_clock) noexcept;
+                const platform::ClockProvider& wall_clock,
+                const PreferredLanguage& language) noexcept;
 
   /// @brief Reads the wall clock.
   ///
@@ -134,13 +139,17 @@ class TrophyRecords {
   /// @param title The release.
   /// @return `played-` and the title id in lower case.
   static auto played_leaf(const NpTitleId& title) -> std::string;
+  /// @brief Notes the preferred language in a record kind.
+  ///
+  /// @param kind The kind.
+  /// @return The kind, followed by `@` and the language when one is set.
+  [[nodiscard]] auto in_language(std::string_view kind) const -> std::string;
   /// @brief Puts an id in lower case after a prefix, as record leaves are
   /// spelled.
   ///
   /// @param prefix The leaf's start.
   /// @param id The id.
   /// @return The leaf.
-  static auto in_language(std::string_view kind) -> std::string;
   static auto lowered_leaf(std::string_view prefix, std::string_view id)
       -> std::string;
   /// @brief Reads and checks an envelope.
@@ -168,6 +177,8 @@ class TrophyRecords {
   platform::RecordStore& store_;
   /// @brief Device time records are stamped with.
   const platform::ClockProvider& wall_clock_;
+  /// @brief The language answers are asked for in.
+  const PreferredLanguage& language_;
 };
 
 }  // namespace libchiaking::trophies::cache

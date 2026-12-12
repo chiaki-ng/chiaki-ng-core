@@ -21,7 +21,7 @@ class AbsentWebSocketProvider final : public WebSocketProvider {
   /// @return Always WebSocketError::unsupported.
   [[nodiscard]] auto connect(const WebSocketRequest& request,
                              const StopToken& stop_token)
-      -> Expected<std::unique_ptr<WebSocketConnection>, WebSocketError>
+      -> Expected<std::unique_ptr<WebSocketConnection>, WebSocketFailure>
       override {
     (void)request;
     (void)stop_token;

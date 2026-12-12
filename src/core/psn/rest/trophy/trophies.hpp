@@ -235,16 +235,11 @@ class Trophies {
   ///
   /// @param client The client the requests go through.
   /// @param token The bearer token to sign them with.
-  Trophies(net::http::Client& client, auth::BearerToken token) noexcept;
-
-  /// @brief Sets the language every later request asks PSN to answer in,
-  /// sent as `Accept-Language`, such as `pt-BR`. Empty sends no header, so
-  /// PSN answers in the account's own language.
-  ///
-  /// @param language The language tag.
-  static void prefer_language(std::string language);
-  /// @brief The language set with prefer_language(); empty when none.
-  static auto preferred_language() -> std::string;
+  /// @param language The language every request asks PSN to answer in, sent
+  ///     as `Accept-Language`, such as `pt-BR`. Empty sends no header, so PSN
+  ///     answers in the account's own language.
+  Trophies(net::http::Client& client, auth::BearerToken token,
+           std::string language = {}) noexcept;
 
   /// @brief Reads the account's trophy summary.
   ///
@@ -397,6 +392,8 @@ class Trophies {
   net::http::Client& client_;
   /// @brief The bearer token.
   auth::BearerToken token_;
+  /// @brief The language asked for; empty for none.
+  std::string language_;
 };
 
 }  // namespace libchiaking::psn::rest

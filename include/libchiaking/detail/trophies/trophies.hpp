@@ -243,7 +243,7 @@ class Trophies {
   /// Kept answers are not discarded; call start_over() for that.
   ///
   /// @param language The language tag.
-  static void prefer_language(std::string_view language);
+  void prefer_language(std::string_view language);
 
   /// @brief The service's working parts, defined inside the library.
   class Core;

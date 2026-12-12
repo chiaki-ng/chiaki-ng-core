@@ -173,6 +173,10 @@ class PushAlerts {
   /// @param text The line.
   void note(const std::string& text) const;
 
+  /// @brief Names a WebSocket failure for the log.
+  ///
+  /// @param error The failure.
+  /// @return A short name, such as `tls trust failed`.
   static auto websocket_failure(platform::WebSocketError error) noexcept
       -> std::string_view;
 

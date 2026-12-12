@@ -67,7 +67,7 @@ void Trophies::start_over(users::PsUser& user) {
 void Trophies::forget(AccountId account) { core_->read().forget(account); }
 
 void Trophies::prefer_language(std::string_view language) {
-  psn::rest::Trophies::prefer_language(std::string{language});
+  core_->read().prefer_language(language);
 }
 
 }  // namespace libchiaking::trophies

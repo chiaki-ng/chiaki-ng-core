@@ -1,6 +1,5 @@
 #include "src/core/trophies/adapters/cache/trophy_records.hpp"
 
-#include "src/core/psn/rest/trophy/trophies.hpp"
 #include "src/core/utils/json/json.hpp"
 #include "src/core/utils/text/ascii.hpp"
 #include "src/core/utils/timing/wall_milliseconds.hpp"
@@ -287,8 +286,9 @@ struct TrophyRecords::Wire {
 };
 
 TrophyRecords::TrophyRecords(platform::RecordStore& store,
-                             const platform::ClockProvider& wall_clock) noexcept
-    : store_(store), wall_clock_(wall_clock) {}
+                             const platform::ClockProvider& wall_clock,
+                             const PreferredLanguage& language) noexcept
+    : store_(store), wall_clock_(wall_clock), language_(language) {}
 
 auto TrophyRecords::now() const noexcept -> Time {
   return Time{std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -317,9 +317,9 @@ auto TrophyRecords::played_leaf(const NpTitleId& title) -> std::string {
   return lowered_leaf("played-", title.text());
 }
 
-auto TrophyRecords::in_language(std::string_view kind) -> std::string {
+auto TrophyRecords::in_language(std::string_view kind) const -> std::string {
   std::string record{kind};
-  const std::string language = psn::rest::Trophies::preferred_language();
+  const std::string language = language_.current();
   if (!language.empty()) {
     record += '@';
     record += language;

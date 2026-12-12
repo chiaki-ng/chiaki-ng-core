@@ -47,10 +47,10 @@ TEST_F(RestTrophySummary, AsksForNoLanguageByDefault) {
 }
 
 TEST_F(RestTrophySummary, AsksForThePreferredLanguage) {
-  libchiaking::psn::rest::Trophies::prefer_language("pt-BR");
+  libchiaking::psn::rest::Trophies in_portuguese{
+      rig.http, libchiaking::psn::auth::BearerToken{token}, "pt-BR"};
   answers(Reply{200, std::string{reply}});
-  const auto summary = trophies.summary();
-  libchiaking::psn::rest::Trophies::prefer_language({});
+  const auto summary = in_portuguese.summary();
   ASSERT_TRUE(summary);
   EXPECT_EQ(rig.fake.seen.back().header("Accept-Language"), "pt-BR");
 }

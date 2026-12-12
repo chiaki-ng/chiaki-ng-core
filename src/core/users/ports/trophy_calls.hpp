@@ -35,7 +35,9 @@ class TrophyCalls {
   /// @brief Views a user handed out by SignedInUsers.
   ///
   /// @param user The user; must outlive this object.
-  explicit TrophyCalls(PsUser& user) noexcept;
+  /// @param language The language every call asks PSN to answer in, such as
+  ///     `pt-BR`; empty for the account's own.
+  TrophyCalls(PsUser& user, std::string language) noexcept;
 
   /// @brief Reads the account's trophy summary, signed with the app token.
   ///
@@ -180,6 +182,8 @@ class TrophyCalls {
 
   /// @brief The user the calls are made for.
   PsUser::Core& user_;
+  /// @brief The language every call asks for; empty for none.
+  std::string language_;
 };
 
 }  // namespace libchiaking::users

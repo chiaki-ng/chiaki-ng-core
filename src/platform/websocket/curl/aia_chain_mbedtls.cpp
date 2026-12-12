@@ -111,6 +111,21 @@ class AiaChain::Certificates {
     return pem;
   }
 
+  [[nodiscard]] static auto encode_pem(std::span<const std::byte> der)
+      -> std::optional<std::string> {
+    std::string out(der.size() * 2 + pem_header.size() + pem_footer.size(),
+                    '\0');
+    std::size_t written = 0;
+    if (mbedtls_pem_write_buffer(pem_header.data(), pem_footer.data(),
+                                 bytes(der), der.size(),
+                                 reinterpret_cast<unsigned char*>(out.data()),
+                                 out.size(), &written) != 0 ||
+        written == 0)
+      return std::nullopt;
+    out.resize(written - 1);
+    return out;
+  }
+
  private:
   static constexpr std::array<unsigned char, 8> info_access_oid{
       0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x01, 0x01};
@@ -195,21 +210,6 @@ class AiaChain::Certificates {
       child = parent;
     }
     return true;
-  }
-
-  [[nodiscard]] static auto encode_pem(std::span<const std::byte> der)
-      -> std::optional<std::string> {
-    std::string out(der.size() * 2 + pem_header.size() + pem_footer.size(),
-                    '\0');
-    std::size_t written = 0;
-    if (mbedtls_pem_write_buffer(pem_header.data(), pem_footer.data(),
-                                 bytes(der), der.size(),
-                                 reinterpret_cast<unsigned char*>(out.data()),
-                                 out.size(), &written) != 0 ||
-        written == 0)
-      return std::nullopt;
-    out.resize(written - 1);
-    return out;
   }
 };
 

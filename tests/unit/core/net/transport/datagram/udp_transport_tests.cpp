@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -213,6 +214,93 @@ TEST_F(UdpTransportLoopback, KeepsALargerReceiveBuffer) {
   const auto after = socket->receive_buffer_size();
   ASSERT_TRUE(after);
   EXPECT_EQ(after.value(), before.value());
+}
+
+class CappedReceiveBufferSocket final : public pf::UdpSocket {
+ public:
+  CappedReceiveBufferSocket(const pf::NetworkProvider& network,
+                            std::size_t current, std::size_t ceiling) noexcept
+      : network_(network), current_(current), ceiling_(ceiling) {}
+
+  auto owner() const noexcept -> const pf::NetworkProvider& override {
+    return network_;
+  }
+  [[nodiscard]] auto bind(const pf::SocketEndpoint&)
+      -> libchiaking::Expected<void, pf::NetError> override {
+    return {};
+  }
+  [[nodiscard]] auto send_to(std::span<const std::byte> datagram,
+                             const pf::SocketEndpoint&)
+      -> libchiaking::Expected<std::size_t, pf::NetError> override {
+    return datagram.size();
+  }
+  [[nodiscard]] auto receive_from(std::span<std::byte>)
+      -> libchiaking::Expected<pf::UdpReceiveResult, pf::NetError> override {
+    return libchiaking::unexpected(pf::NetError::would_block);
+  }
+  [[nodiscard]] auto set_boolean_option(pf::SocketOption, bool)
+      -> libchiaking::Expected<void, pf::NetError> override {
+    return {};
+  }
+  [[nodiscard]] auto set_receive_buffer_size(std::size_t bytes)
+      -> libchiaking::Expected<void, pf::NetError> override {
+    requests_.push_back(bytes);
+    if (bytes > ceiling_)
+      return libchiaking::unexpected(pf::NetError::invalid_argument);
+    current_ = bytes;
+    return {};
+  }
+  [[nodiscard]] auto receive_buffer_size()
+      -> libchiaking::Expected<std::size_t, pf::NetError> override {
+    return current_;
+  }
+  [[nodiscard]] auto local_endpoint()
+      -> libchiaking::Expected<pf::SocketEndpoint, pf::NetError> override {
+    return pf::SocketEndpoint{};
+  }
+  [[nodiscard]] auto close()
+      -> libchiaking::Expected<void, pf::NetError> override {
+    return {};
+  }
+
+  auto requests() const noexcept -> const std::vector<std::size_t>& {
+    return requests_;
+  }
+
+ private:
+  const pf::NetworkProvider& network_;
+  std::size_t current_;
+  std::size_t ceiling_;
+  std::vector<std::size_t> requests_;
+};
+
+TEST_F(UdpTransportLoopback, NeverShrinksAReceiveBufferTheSystemCapped) {
+  constexpr std::size_t capped = 256 * 1024;
+  auto& network = factory.network();
+  auto capped_socket =
+      std::make_unique<CappedReceiveBufferSocket>(network, capped, capped);
+  auto* socket = capped_socket.get();
+  auto transport =
+      Transport::adopt(network, std::move(capped_socket), std::nullopt);
+  ASSERT_TRUE(transport);
+  EXPECT_EQ(transport.value()->kernel_receive_buffer(), capped);
+  for (const auto request : socket->requests()) EXPECT_GT(request, capped);
+}
+
+TEST_F(UdpTransportLoopback, SettlesOnTheLargestReceiveBufferTheSystemTakes) {
+  constexpr std::size_t start = 256 * 1024;
+  constexpr std::size_t ceiling = 512 * 1024;
+  auto& network = factory.network();
+  auto capped_socket =
+      std::make_unique<CappedReceiveBufferSocket>(network, start, ceiling);
+  auto* socket = capped_socket.get();
+  auto transport =
+      Transport::adopt(network, std::move(capped_socket), std::nullopt);
+  ASSERT_TRUE(transport);
+  EXPECT_EQ(transport.value()->kernel_receive_buffer(), ceiling);
+  EXPECT_EQ(socket->requests(),
+            (std::vector<std::size_t>{datagram::socket_receive_buffer,
+                                      ceiling}));
 }
 
 }  // namespace

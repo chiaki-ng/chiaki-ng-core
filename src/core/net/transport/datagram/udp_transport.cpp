@@ -25,9 +25,10 @@ TransportError ProviderUdpTransport::map_error(
 auto ProviderUdpTransport::raise_receive_window(
     platform::UdpSocket& socket) noexcept -> std::optional<std::size_t> {
   const auto current = socket.receive_buffer_size();
-  if ((!current || current.value() < socket_receive_buffer) &&
-      !socket.set_receive_buffer_size(socket_receive_buffer))
-    static_cast<void>(socket.set_receive_buffer_size(socket_receive_window));
+  const std::size_t kept = current ? current.value() : 0;
+  for (std::size_t size = socket_receive_buffer;
+       size > kept && size >= socket_receive_window; size /= 2)
+    if (socket.set_receive_buffer_size(size)) break;
   const auto raised = socket.receive_buffer_size();
   if (!raised) return std::nullopt;
   return raised.value();

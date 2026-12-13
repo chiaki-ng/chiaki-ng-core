@@ -273,9 +273,10 @@ class ProviderUdpTransport final : public DatagramTransport {
   ///     the
   ///     rest.
   static TransportError map_error(platform::NetError error) noexcept;
-  /// @brief Raises the socket's kernel receive buffer to
-  /// socket_receive_buffer unless it is already that large, falling back to
-  /// socket_receive_window when the system refuses the larger size.
+  /// @brief Raises the socket's kernel receive buffer towards
+  /// socket_receive_buffer, halving the request each time the system refuses
+  /// it, and never asks for a size at or below the one the socket already
+  /// has or below socket_receive_window.
   ///
   /// @param socket The socket.
   /// @return The size the socket reports afterwards; nothing when it cannot

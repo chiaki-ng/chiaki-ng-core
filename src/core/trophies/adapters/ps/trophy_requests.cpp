@@ -12,8 +12,12 @@
 namespace libchiaking::trophies::ps {
 
 TrophyRequests::TrophyRequests(net::http::Client& http, users::PsUser& user,
-                               users::RequestPacer& pacer) noexcept
-    : http_(http), calls_(user), account_(user.account_id()), pacer_(pacer) {}
+                               users::RequestPacer& pacer,
+                               std::string language) noexcept
+    : http_(http),
+      calls_(user, std::move(language)),
+      account_(user.account_id()),
+      pacer_(pacer) {}
 
 template <class Ask>
 auto TrophyRequests::paced(const Ask& ask) -> decltype(ask()) {

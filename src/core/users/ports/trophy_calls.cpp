@@ -6,8 +6,8 @@
 
 namespace libchiaking::users {
 
-TrophyCalls::TrophyCalls(PsUser& user) noexcept
-    : user_(PsUser::Core::of(user)) {}
+TrophyCalls::TrophyCalls(PsUser& user, std::string language) noexcept
+    : user_(PsUser::Core::of(user)), language_(std::move(language)) {}
 
 auto TrophyCalls::request() const noexcept -> AuthorisedRequest {
   return AuthorisedRequest{user_};
@@ -17,7 +17,7 @@ auto TrophyCalls::trophy_summary(net::http::Client& http)
     -> Expected<psn::rest::TrophySummaryRow, Unanswered> {
   return request().asked_of_console_directory<psn::rest::TrophySummaryRow>(
       http, [&](psn::auth::BearerToken token) {
-        return psn::rest::Trophies{http, std::move(token)}.summary();
+        return psn::rest::Trophies{http, std::move(token), language_}.summary();
       });
 }
 
@@ -27,7 +27,7 @@ auto TrophyCalls::trophy_titles(net::http::Client& http, std::size_t offset)
       .asked_of_console_directory<
           psn::rest::TrophyPage<psn::rest::TrophyTitleRow>>(
           http, [&](psn::auth::BearerToken token) {
-            return psn::rest::Trophies{http, std::move(token)}.titles(offset);
+            return psn::rest::Trophies{http, std::move(token), language_}.titles(offset);
           });
 }
 
@@ -37,7 +37,7 @@ auto TrophyCalls::trophy_groups(net::http::Client& http,
   return request()
       .asked_of_console_directory<std::vector<psn::rest::TrophyGroupRow>>(
           http, [&](psn::auth::BearerToken token) {
-            return psn::rest::Trophies{http, std::move(token)}.groups(set);
+            return psn::rest::Trophies{http, std::move(token), language_}.groups(set);
           });
 }
 
@@ -47,7 +47,7 @@ auto TrophyCalls::earned_trophy_groups(net::http::Client& http,
   return request()
       .asked_of_console_directory<std::vector<psn::rest::EarnedGroupRow>>(
           http, [&](psn::auth::BearerToken token) {
-            return psn::rest::Trophies{http, std::move(token)}.earned_groups(
+            return psn::rest::Trophies{http, std::move(token), language_}.earned_groups(
                 set);
           });
 }
@@ -59,7 +59,7 @@ auto TrophyCalls::trophies(net::http::Client& http,
   return request()
       .asked_of_console_directory<psn::rest::TrophyPage<psn::rest::TrophyRow>>(
           http, [&](psn::auth::BearerToken token) {
-            return psn::rest::Trophies{http, std::move(token)}.trophies(set,
+            return psn::rest::Trophies{http, std::move(token), language_}.trophies(set,
                                                                         offset);
           });
 }
@@ -72,7 +72,7 @@ auto TrophyCalls::earned_trophies(net::http::Client& http,
       .asked_of_console_directory<
           psn::rest::TrophyPage<psn::rest::EarnedTrophyRow>>(
           http, [&](psn::auth::BearerToken token) {
-            return psn::rest::Trophies{http, std::move(token)}.earned_trophies(
+            return psn::rest::Trophies{http, std::move(token), language_}.earned_trophies(
                 set, offset);
           });
 }
@@ -83,7 +83,7 @@ auto TrophyCalls::trophy_title_sets(net::http::Client& http,
   return request()
       .asked_of_console_directory<std::vector<psn::rest::TitleSetsRow>>(
           http, [&](psn::auth::BearerToken token) {
-            return psn::rest::Trophies{http, std::move(token)}.title_sets(
+            return psn::rest::Trophies{http, std::move(token), language_}.title_sets(
                 np_title_ids);
           });
 }

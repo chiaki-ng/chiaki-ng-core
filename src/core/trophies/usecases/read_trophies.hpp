@@ -8,6 +8,7 @@
 #include "src/core/trophies/adapters/cache/trophy_records.hpp"
 #include "src/core/trophies/adapters/ps/trophy_requests.hpp"
 #include "src/core/trophies/model/freshness.hpp"
+#include "src/core/trophies/usecases/trophy_language.hpp"
 #include "src/core/users/request_pacer.hpp"
 #include "src/core/utils/concurrency/shared_flight.hpp"
 
@@ -136,6 +137,11 @@ class ReadTrophies {
   ///
   /// @param account The account.
   void forget(AccountId account);
+  /// @brief Sets the language later fetches ask PSN to answer in, such as
+  /// `pt-BR`; empty asks for the account's own language.
+  ///
+  /// @param language The language tag.
+  void prefer_language(std::string language);
 
  private:
   /// @brief Refuses a user who cannot ask PSN.
@@ -177,6 +183,9 @@ class ReadTrophies {
   platform::DiagnosticsProvider* log_;
   /// @brief When a kept answer is reused.
   Freshness freshness_;
+  /// @brief The language fetches ask for; declared before records_, which
+  ///     reads it.
+  TrophyLanguage language_;
   /// @brief The kept answers.
   cache::TrophyRecords records_;
   /// @brief Paces every account's requests; not owned.

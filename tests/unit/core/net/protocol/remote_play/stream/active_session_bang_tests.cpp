@@ -329,9 +329,6 @@ class ActiveSessionHandshake : public ::testing::Test {
     ASSERT_NO_FATAL_FAILURE(
         enqueue_version_nine(Family::video, fec_video_parity));
     ASSERT_TRUE(session().pump_once());
-    EXPECT_FALSE(session().take_media_event());
-    advance(16'001);
-    ASSERT_TRUE(session().pump_once());
     const auto recovered_video = session().take_media_event();
     ASSERT_TRUE(recovered_video);
     ASSERT_TRUE(std::holds_alternative<takion::client_event::EncodedVideo>(

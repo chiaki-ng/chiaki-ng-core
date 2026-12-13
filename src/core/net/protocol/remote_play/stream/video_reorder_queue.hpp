@@ -17,7 +17,9 @@ namespace libchiaking::net::protocol::remote_play {
 ///
 /// Units are released in order of their 16-bit packet index (which wraps).
 /// When the next unit is missing the queue waits up to head_timeout_us, then
-/// skips the gap. Units older than the window are released at once and
+/// skips the gap. It skips at once when the units released and held for the
+/// gap's frame already suffice to rebuild it, or when the gap only ends a
+/// frame whose released units already sufficed. Units older than the window are released at once and
 /// duplicates are dropped and counted. A unit beyond the window releases the
 /// held units it pushes out and skips the gaps between them. The first unit
 /// starts the window at the first packet of its frame. Not thread-safe.
@@ -71,6 +73,12 @@ class VideoReorderQueue {
   /// @return The slot, which may hold another index modulo capacity.
   auto slot(std::uint16_t sequence) noexcept
       -> std::optional<takion::AvPacketValues>&;
+  /// @brief The slot of a packet index, read-only.
+  ///
+  /// @param sequence The index.
+  /// @return The slot, which may hold another index modulo capacity.
+  auto slot(std::uint16_t sequence) const noexcept
+      -> const std::optional<takion::AvPacketValues>&;
 
   /// @brief Places a unit in the window, moving the window when needed.
   ///
@@ -79,6 +87,50 @@ class VideoReorderQueue {
   /// @param ready Receives the units released in order by the move.
   void insert(std::uint16_t sequence, takion::AvPacketValues unit,
               std::vector<takion::AvPacketValues>& ready);
+
+  /// @brief The frame of the unit released last, and how many of its units
+  /// have been released.
+  struct ReleasedFrame {
+    /// @brief The frame's index.
+    std::uint16_t frame_index;
+    /// @brief The packet index of the frame's first unit.
+    std::uint16_t start;
+    /// @brief How many units the frame has, parity included.
+    std::uint16_t total;
+    /// @brief How many of those units are parity.
+    std::uint16_t fec;
+    /// @brief How many of the frame's units have been released.
+    std::size_t released;
+  };
+
+  /// @brief Releases a held unit and counts it against its frame.
+  ///
+  /// @param held The slot holding the unit; emptied.
+  /// @param ready Where the unit is appended.
+  void release(std::optional<takion::AvPacketValues>& held,
+               std::vector<takion::AvPacketValues>& ready);
+  /// @brief Moves the head past the gap to the next held unit, counting the
+  /// skipped indexes.
+  void skip_gap() noexcept;
+  /// @brief Whether the head gap need not be waited for: FEC can already
+  /// rebuild the gap's frame, or the gap only ends a frame whose released
+  /// units already sufficed.
+  ///
+  /// @return True when the gap can be skipped at once.
+  auto gap_needless() const noexcept -> bool;
+  /// @brief Whether the released and held units of a held unit's frame
+  /// reach the frame's source count.
+  ///
+  /// @param held A held unit of the frame.
+  /// @return True when the assembler could rebuild the frame from them.
+  auto rebuildable(const takion::AvPacketValues& held) const noexcept -> bool;
+  /// @brief Whether a unit's frame counts can be trusted.
+  ///
+  /// @param total The frame's unit count.
+  /// @param fec The frame's parity count.
+  /// @return True when the frame has units and fewer parity than units.
+  static auto counts_known(std::uint16_t total, std::uint16_t fec) noexcept
+      -> bool;
 
   /// @brief The held units, by packet index modulo capacity.
   std::array<std::optional<takion::AvPacketValues>, capacity> slots_{};
@@ -96,6 +148,9 @@ class VideoReorderQueue {
   std::uint64_t skipped_{};
   /// @brief Units dropped.
   std::uint64_t dropped_{};
+  /// @brief The frame of the unit released last; nothing before the first
+  /// release or after a reset.
+  std::optional<ReleasedFrame> released_;
 };
 
 }  // namespace libchiaking::net::protocol::remote_play

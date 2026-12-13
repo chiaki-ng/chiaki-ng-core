@@ -23,6 +23,19 @@ class VideoReorderQueue : public ::testing::Test {
     queue.push(values, now_us, ready);
   }
 
+  void push_unit(std::uint16_t index, std::uint64_t now_us,
+                 std::uint16_t frame, std::uint16_t unit, std::uint16_t total,
+                 std::uint16_t fec) {
+    takion::AvPacketValues values{};
+    values.type = takion::PacketType{0x02};
+    values.packet_index = index;
+    values.frame_index = frame;
+    values.unit_index = unit;
+    values.units_in_frame_total = total;
+    values.units_in_frame_fec = fec;
+    queue.push(values, now_us, ready);
+  }
+
   void flush(std::uint64_t now_us) { queue.flush(now_us, ready); }
 
   auto take() -> Indices {
@@ -155,6 +168,72 @@ TEST_F(VideoReorderQueue, RestartsFromTheNextPacketAfterAReset) {
   ready.clear();
   push(7, 0);
   EXPECT_EQ(take(), Indices{7});
+}
+
+TEST_F(VideoReorderQueue, SkipsAGapAtOnceWhenItsFrameCanBeRebuilt) {
+  push_unit(100, 0, 1, 0, 4, 1);
+  EXPECT_EQ(take(), Indices{100});
+  push_unit(102, 1'000, 1, 2, 4, 1);
+  EXPECT_TRUE(ready.empty());
+  push_unit(103, 2'000, 1, 3, 4, 1);
+  EXPECT_EQ(take(), (Indices{102, 103}));
+  EXPECT_EQ(queue.skipped(), 1U);
+  EXPECT_FALSE(queue.waiting());
+}
+
+TEST_F(VideoReorderQueue, WaitsForAGapItsFrameCannotRebuild) {
+  push_unit(100, 0, 1, 0, 4, 1);
+  EXPECT_EQ(take(), Indices{100});
+  push_unit(103, 0, 1, 3, 4, 1);
+  EXPECT_TRUE(ready.empty());
+  flush(16'000);
+  EXPECT_TRUE(ready.empty());
+  flush(16'001);
+  EXPECT_EQ(take(), Indices{103});
+  EXPECT_EQ(queue.skipped(), 2U);
+}
+
+TEST_F(VideoReorderQueue, SkipsTheTailOfAFrameAlreadyComplete) {
+  push_unit(100, 0, 1, 0, 3, 1);
+  push_unit(101, 0, 1, 1, 3, 1);
+  EXPECT_EQ(take(), (Indices{100, 101}));
+  push_unit(103, 1'000, 2, 0, 3, 1);
+  EXPECT_EQ(take(), Indices{103});
+  EXPECT_EQ(queue.skipped(), 1U);
+}
+
+TEST_F(VideoReorderQueue, WaitsForTheTailOfAFrameStillShort) {
+  push_unit(100, 0, 1, 0, 3, 0);
+  push_unit(101, 0, 1, 1, 3, 0);
+  EXPECT_EQ(take(), (Indices{100, 101}));
+  push_unit(103, 1'000, 2, 0, 3, 0);
+  EXPECT_TRUE(ready.empty());
+  push_unit(102, 2'000, 1, 2, 3, 0);
+  EXPECT_EQ(take(), (Indices{102, 103}));
+  EXPECT_EQ(queue.skipped(), 0U);
+}
+
+TEST_F(VideoReorderQueue, SkipsALostFirstUnitOnceParityCoversIt) {
+  push_unit(100, 0, 1, 0, 2, 0);
+  push_unit(101, 0, 1, 1, 2, 0);
+  EXPECT_EQ(take(), (Indices{100, 101}));
+  push_unit(103, 1'000, 2, 1, 4, 1);
+  EXPECT_TRUE(ready.empty());
+  push_unit(104, 2'000, 2, 2, 4, 1);
+  EXPECT_TRUE(ready.empty());
+  push_unit(105, 3'000, 2, 3, 4, 1);
+  EXPECT_EQ(take(), (Indices{103, 104, 105}));
+  EXPECT_EQ(queue.skipped(), 1U);
+}
+
+TEST_F(VideoReorderQueue, SkipsARebuildableGapAcrossTheIndexWrap) {
+  push_unit(65534, 0, 9, 0, 4, 1);
+  EXPECT_EQ(take(), Indices{65534});
+  push_unit(0, 1'000, 9, 2, 4, 1);
+  EXPECT_TRUE(ready.empty());
+  push_unit(1, 2'000, 9, 3, 4, 1);
+  EXPECT_EQ(take(), (Indices{0, 1}));
+  EXPECT_EQ(queue.skipped(), 1U);
 }
 
 }  // namespace

@@ -24,8 +24,7 @@ void VideoReorderQueue::push(takion::AvPacketValues unit, std::uint64_t now_us,
     for (auto excess = distance - capacity; excess != 0 && count_ != 0;
          --excess) {
       if (auto& held = slot(begin_)) {
-        ready.push_back(std::move(*held));
-        held.reset();
+        release(held, ready);
       } else {
         ++skipped_;
       }
@@ -48,14 +47,18 @@ void VideoReorderQueue::flush(std::uint64_t now_us,
   while (progressed) {
     progressed = false;
     while (count_ != 0 && slot(begin_)) {
-      ready.push_back(std::move(*slot(begin_)));
-      slot(begin_).reset();
+      release(slot(begin_), ready);
       ++begin_;
       --count_;
       progressed = true;
     }
     if (progressed) head_wait_start_us_.reset();
     if (count_ == 0) break;
+    if (gap_needless()) {
+      skip_gap();
+      progressed = true;
+      continue;
+    }
     if (head_wait_start_us_ && begin_ != head_wait_sequence_) {
       if (numeric::SequenceNumber{begin_}.is_newer_than(
               numeric::SequenceNumber{head_wait_sequence_})) {
@@ -74,17 +77,74 @@ void VideoReorderQueue::flush(std::uint64_t now_us,
     if (now_us < *head_wait_start_us_ ||
         now_us - *head_wait_start_us_ <= head_timeout_us)
       break;
-    std::size_t skipped = 0;
-    while (skipped < count_ &&
-           !slot(static_cast<std::uint16_t>(begin_ + skipped)))
-      ++skipped;
-    if (skipped >= count_) break;
-    begin_ = static_cast<std::uint16_t>(begin_ + skipped);
-    count_ -= skipped;
-    skipped_ += skipped;
-    head_wait_start_us_.reset();
+    skip_gap();
     progressed = true;
   }
+}
+
+void VideoReorderQueue::release(std::optional<takion::AvPacketValues>& held,
+                                std::vector<takion::AvPacketValues>& ready) {
+  if (released_ && released_->frame_index == held->frame_index) {
+    ++released_->released;
+  } else {
+    released_ = ReleasedFrame{
+        held->frame_index,
+        static_cast<std::uint16_t>(held->packet_index - held->unit_index),
+        held->units_in_frame_total, held->units_in_frame_fec, 1};
+  }
+  ready.push_back(std::move(*held));
+  held.reset();
+}
+
+void VideoReorderQueue::skip_gap() noexcept {
+  std::size_t skipped = 0;
+  while (skipped < count_ &&
+         !slot(static_cast<std::uint16_t>(begin_ + skipped)))
+    ++skipped;
+  begin_ = static_cast<std::uint16_t>(begin_ + skipped);
+  count_ -= skipped;
+  skipped_ += skipped;
+  head_wait_start_us_.reset();
+}
+
+auto VideoReorderQueue::counts_known(std::uint16_t total,
+                                     std::uint16_t fec) noexcept -> bool {
+  return total != 0 && fec < total;
+}
+
+auto VideoReorderQueue::gap_needless() const noexcept -> bool {
+  std::size_t gap = 0;
+  while (gap < count_ && !slot(static_cast<std::uint16_t>(begin_ + gap)))
+    ++gap;
+  if (gap == 0 || gap >= count_) return false;
+  const auto& next = *slot(static_cast<std::uint16_t>(begin_ + gap));
+  if (!counts_known(next.units_in_frame_total, next.units_in_frame_fec))
+    return false;
+  const auto next_start =
+      static_cast<std::uint16_t>(next.packet_index - next.unit_index);
+  if (static_cast<std::uint16_t>(begin_ - next_start) < next.unit_index)
+    return rebuildable(next);
+  if (!released_ || !counts_known(released_->total, released_->fec) ||
+      static_cast<std::uint16_t>(released_->start + released_->total) !=
+          next_start ||
+      released_->released <
+          static_cast<std::size_t>(released_->total - released_->fec))
+    return false;
+  return next.unit_index == 0 || rebuildable(next);
+}
+
+auto VideoReorderQueue::rebuildable(
+    const takion::AvPacketValues& held) const noexcept -> bool {
+  std::size_t units =
+      released_ && released_->frame_index == held.frame_index
+          ? released_->released
+          : 0;
+  for (std::size_t offset = 0; offset < count_; ++offset) {
+    const auto& entry = slot(static_cast<std::uint16_t>(begin_ + offset));
+    if (entry && entry->frame_index == held.frame_index) ++units;
+  }
+  return units >= static_cast<std::size_t>(held.units_in_frame_total -
+                                            held.units_in_frame_fec);
 }
 
 auto VideoReorderQueue::waiting() const noexcept -> bool { return count_ != 0; }
@@ -102,10 +162,16 @@ void VideoReorderQueue::reset() noexcept {
   count_ = 0;
   head_wait_start_us_.reset();
   head_wait_sequence_ = 0;
+  released_.reset();
 }
 
 auto VideoReorderQueue::slot(std::uint16_t sequence) noexcept
     -> std::optional<takion::AvPacketValues>& {
+  return slots_[sequence % capacity];
+}
+
+auto VideoReorderQueue::slot(std::uint16_t sequence) const noexcept
+    -> const std::optional<takion::AvPacketValues>& {
   return slots_[sequence % capacity];
 }
 

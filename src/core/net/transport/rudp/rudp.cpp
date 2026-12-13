@@ -355,18 +355,18 @@ auto ReliableChannel::receive_for(std::chrono::microseconds timeout,
       static_cast<std::uint64_t>(std::max<std::int64_t>(0, timeout.count()));
   const auto deadline =
       timing::Deadline::after_us(clock_.now_microseconds(), duration);
-  for (;;) {
+  for (bool read = false;; read = true) {
     if (stop.stop_requested())
       return std::optional<net::transport::datagram::OwnedDatagram>{};
     const auto now = clock_.now_microseconds();
     service_retries(now, stop);
-    if (stop.stop_requested() || now >= deadline)
+    if (stop.stop_requested() || (read && now >= deadline))
       return std::optional<net::transport::datagram::OwnedDatagram>{};
     const auto until = pending_.size() == 0
                            ? deadline
                            : std::min(deadline, pending_.next_poll_);
     const auto wait = std::min(
-        until - now,
+        until > now ? until - now : 0,
         static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()));
     auto received = channel_.receive_for(
         std::chrono::microseconds{static_cast<std::int64_t>(wait)}, stop);

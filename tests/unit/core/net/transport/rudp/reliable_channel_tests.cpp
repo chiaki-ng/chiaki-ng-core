@@ -241,6 +241,20 @@ TEST_F(RudpReliableChannelAcks, RetiresNothingOnAFrameThatIsNoAck) {
   EXPECT_EQ(pending.size(), 2U);
 }
 
+TEST_F(RudpReliableChannelAcks, ReadsOnceWithoutWaitingOnAZeroTimeout) {
+  ASSERT_TRUE(channel.send(packet(5)));
+  raw.inbox = FrameCodec::encode_ack_message(123, 6).value();
+  const auto received = channel.receive_for(std::chrono::microseconds{0}, {});
+  ASSERT_TRUE(received);
+  EXPECT_TRUE(received.value());
+  EXPECT_EQ(pending.size(), 0U);
+  EXPECT_EQ(clock.now_us, 0U);
+  const auto idle = channel.receive_for(std::chrono::microseconds{0}, {});
+  ASSERT_TRUE(idle);
+  EXPECT_FALSE(idle.value());
+  EXPECT_EQ(clock.now_us, 0U);
+}
+
 class RudpReliableChannelFailures : public RudpReliableChannelTest {};
 
 TEST_F(RudpReliableChannelFailures, KeepsNothingWhenTheSendFails) {

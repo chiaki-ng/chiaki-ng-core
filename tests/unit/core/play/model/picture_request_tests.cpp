@@ -91,21 +91,21 @@ TEST_F(PictureRequests, DefaultTo1080pOnTheCloud) {
   EXPECT_EQ(cloud.bitrate_kbps(), 15000u);
 }
 
-TEST_F(PictureRequests, ForceH264And720pOnAPs4) {
+TEST_F(PictureRequests, ForceH264AndAtMost1080pOnAPs4) {
   for (const auto codec :
        {VideoCodec::h264, VideoCodec::h265, VideoCodec::h265_hdr}) {
     SCOPED_TRACE(testing::PrintToString(codec));
     const auto resolved =
         picture(1080, codec, 30, 30000).on_console(Generation::ps4);
     EXPECT_EQ(resolved.codec(), VideoCodec::h264);
-    EXPECT_EQ(resolved.height(), 720u);
-    EXPECT_EQ(resolved.width(), 1280u);
+    EXPECT_EQ(resolved.height(), 1080u);
+    EXPECT_EQ(resolved.width(), 1920u);
     EXPECT_EQ(resolved.fps(), 30u);
     EXPECT_EQ(resolved.bitrate_kbps(), 30000u);
   }
   EXPECT_EQ(picture(2160).on_console(Generation::ps4).height(),
             PictureRequest::ps4_height);
-  EXPECT_EQ(picture(1440).on_console(Generation::ps4).height(), 720u);
+  EXPECT_EQ(picture(1440).on_console(Generation::ps4).height(), 1080u);
   EXPECT_EQ(picture(720).on_console(Generation::ps4).height(), 720u);
   EXPECT_EQ(picture(540).on_console(Generation::ps4).height(), 540u);
   EXPECT_EQ(picture(360).on_console(Generation::ps4).height(), 360u);

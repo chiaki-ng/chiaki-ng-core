@@ -130,7 +130,10 @@ class PictureRequest {
   /// standard dynamic range.
   static constexpr std::uint32_t maximum_sdr_cloud_height = 1080;
   /// @brief Tallest picture, in pixels, a PS4 console is asked for.
-  static constexpr std::uint32_t ps4_height = 720;
+  ///
+  /// A PS4 Pro streams this height. A base PS4 reports its model when the
+  /// session starts, and a request above 720 pixels is then lowered to 720.
+  static constexpr std::uint32_t ps4_height = 1080;
   /// @brief Lowest bitrate a request may name, in kilobits per second.
   static constexpr std::uint32_t minimum_bitrate_kbps = 2000;
   /// @brief Highest bitrate a request may name, in kilobits per second.
@@ -234,8 +237,9 @@ class PictureRequest {
   /// @brief Fits this request to a console of the given generation.
   ///
   /// A PS5 is asked for exactly what was requested. Any other generation is
-  /// asked for VideoCodec::h264 at no more than PictureRequest::ps4_height.
-  /// The frame rate and bitrate are kept in both cases.
+  /// asked for VideoCodec::h264 at no more than PictureRequest::ps4_height,
+  /// which a base PS4 lowers further once it reports its model. The frame
+  /// rate and bitrate are kept in both cases.
   ///
   /// @param generation Generation of the console the session will run on.
   /// @return The picture that console will be asked to send.

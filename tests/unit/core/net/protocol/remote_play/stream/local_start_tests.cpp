@@ -342,9 +342,11 @@ class LocalStartServerType : public LocalPrepareRig {
  protected:
   static auto apply(remote_play::VideoCodec codec,
                     remote_play::LaunchSpecVideo video,
-                    std::optional<std::uint8_t> type, bool downgrade) {
-    return remote_play::LocalStart::apply_server_type({codec, video}, type,
-                                                      downgrade);
+                    std::optional<std::uint8_t> type, bool downgrade,
+                    remote_play::RegistrationTarget target =
+                        remote_play::RegistrationTarget::ps4_10) {
+    return remote_play::LocalStart::apply_server_type({codec, video}, target,
+                                                      type, downgrade);
   }
 
   static constexpr remote_play::LaunchSpecVideo full{1920, 1080, 60, 15000};
@@ -380,16 +382,29 @@ TEST_F(LocalStartServerType, GivesAPs4ProAvcAt1080p) {
 }
 
 TEST_F(LocalStartServerType, KeepsAPs5Request) {
-  const auto ps5 = apply(remote_play::VideoCodec::h265_hdr, full, 2, true);
+  const auto ps5 = apply(remote_play::VideoCodec::h265_hdr, full, 2, true,
+                         remote_play::RegistrationTarget::ps5_1);
   EXPECT_EQ(ps5.codec, remote_play::VideoCodec::h265_hdr);
   EXPECT_EQ(ps5.video.height, 1080U);
 }
 
-TEST_F(LocalStartServerType, KeepsTheRequestForAnUnknownServer) {
-  const auto unknown =
-      apply(remote_play::VideoCodec::h265, full, std::nullopt, true);
+TEST_F(LocalStartServerType, KeepsAPs5RequestWhenItsTypeIsUnknown) {
+  const auto unknown = apply(remote_play::VideoCodec::h265, full, std::nullopt,
+                             true, remote_play::RegistrationTarget::ps5_1);
   EXPECT_EQ(unknown.codec, remote_play::VideoCodec::h265);
   EXPECT_EQ(unknown.video.height, 1080U);
+}
+
+TEST_F(LocalStartServerType, TreatsAPs4OfUnknownTypeAsABasePs4) {
+  for (const auto target : {remote_play::RegistrationTarget::ps4_8,
+                            remote_play::RegistrationTarget::ps4_9,
+                            remote_play::RegistrationTarget::ps4_10,
+                            remote_play::RegistrationTarget::ps4_unknown}) {
+    const auto unknown =
+        apply(remote_play::VideoCodec::h265, full, std::nullopt, true, target);
+    EXPECT_EQ(unknown.codec, remote_play::VideoCodec::h264);
+    EXPECT_EQ(unknown.video.height, 720U);
+  }
 }
 
 TEST_F(LocalStartServerType, LeavesASmallRequestAlone) {

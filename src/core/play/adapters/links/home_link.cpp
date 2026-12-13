@@ -1007,7 +1007,7 @@ class HomeLink final : public Link, private ActiveStream::Owner {
     const rp::CtrlResponseFinal unanswered{};
     const auto& response = ctrl_response ? *ctrl_response : unanswered;
     const auto selected = rp::LocalStart::apply_server_type(
-        requested, response.known_server_type(),
+        requested, configuration_.console.target, response.known_server_type(),
         configuration_.video.auto_downgrade);
     if (response.prohibited)
       log_stage("local ctrl: console reports RP-Prohibit; continuing");

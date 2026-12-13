@@ -392,13 +392,17 @@ class LocalStart {
   /// @brief Adjusts the codec and picture to the console's server type.
   ///
   /// A base PS4 (type 0) asked for 1080p is lowered to 720p at 10000 kbit/s
-  /// when `auto_downgrade` is set; any PS4 (types 0 and 1) gets H.264.
+  /// when `auto_downgrade` is set; any PS4 (types 0 and 1) gets H.264. A PS4
+  /// that sent no readable type is treated as a base PS4, so only a console
+  /// that reports itself as a PS4 Pro streams 1080p.
   ///
   /// @param selection The caller's choice.
+  /// @param target The console variant the session was paired as.
   /// @param server_type The console's `RP-Server-Type`, if it sent one.
   /// @param auto_downgrade Whether 1080p may be lowered.
   /// @return The adjusted choice.
   static auto apply_server_type(LocalVideoSelection selection,
+                                RegistrationTarget target,
                                 std::optional<std::uint8_t> server_type,
                                 bool auto_downgrade) noexcept
       -> LocalVideoSelection;
@@ -469,6 +473,17 @@ class LocalStart {
       LocalCtrlReadyTicket ticket, LocalCalibrationInputs inputs)
       -> Expected<std::unique_ptr<LocalCalibratedPipeline>,
                   LocalCalibrationStartError>;
+
+ private:
+  /// @brief The server type to act on for a console variant.
+  ///
+  /// @param target The console variant the session was paired as.
+  /// @param reported The console's `RP-Server-Type`, if it sent one.
+  /// @return The reported type; for a PS4 that sent none, the base PS4's
+  ///     type 0; otherwise nothing.
+  static auto known_or_assumed_type(
+      RegistrationTarget target, std::optional<std::uint8_t> reported) noexcept
+      -> std::optional<std::uint8_t>;
 };
 
 }  // namespace libchiaking::net::protocol::remote_play

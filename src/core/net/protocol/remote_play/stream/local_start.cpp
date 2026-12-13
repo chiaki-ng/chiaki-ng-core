@@ -20,10 +20,19 @@ auto LocalStart::effective_launch(const LocalVideoSelection& selection) noexcept
           selection.video.max_fps, selection.video.bitrate_kbps};
 }
 
+auto LocalStart::known_or_assumed_type(
+    RegistrationTarget target, std::optional<std::uint8_t> reported) noexcept
+    -> std::optional<std::uint8_t> {
+  if (reported || target == RegistrationTarget::ps5_1) return reported;
+  return std::uint8_t{0};
+}
+
 auto LocalStart::apply_server_type(LocalVideoSelection selection,
-                                   std::optional<std::uint8_t> server_type,
+                                   RegistrationTarget target,
+                                   std::optional<std::uint8_t> reported,
                                    bool auto_downgrade) noexcept
     -> LocalVideoSelection {
+  const auto server_type = known_or_assumed_type(target, reported);
   if (!server_type) return selection;
   if (*server_type == 0 && auto_downgrade &&
       selection.video.height == video_preset_1080p.height) {

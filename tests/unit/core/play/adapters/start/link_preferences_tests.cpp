@@ -31,7 +31,7 @@ class LinkPicture : public ::testing::Test {
   }
 };
 
-TEST_F(LinkPicture, AsksAPs4ForH264At720LinesAtMost) {
+TEST_F(LinkPicture, AsksAPs4ForH264At1080LinesAtMost) {
   const auto preferences = picture(1080, 60, 15000, MediaCodec::h265);
   const auto ps5 =
       LinkPreferences::on_console(preferences, Generation::ps5).value();
@@ -42,7 +42,8 @@ TEST_F(LinkPicture, AsksAPs4ForH264At720LinesAtMost) {
   EXPECT_EQ(ps5.video.codec(), LinkCodec::h265);
   const auto ps4 =
       LinkPreferences::on_console(preferences, Generation::ps4).value();
-  EXPECT_EQ(ps4.video.height(), 720u);
+  EXPECT_EQ(ps4.video.height(), 1080u);
+  EXPECT_EQ(ps4.video.width(), 1920u);
   EXPECT_EQ(ps4.video.codec(), LinkCodec::h264);
   EXPECT_EQ(ps4.video.fps(), 60u);
   EXPECT_EQ(ps4.video.bitrate_kbps(), 15000u);

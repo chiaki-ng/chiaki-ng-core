@@ -944,8 +944,8 @@ class InternetLink final : public Link,
                   rp::StreamFailure::route_establishment_failed);
     if (auto sent = send_post_id_features(); !sent) return sent;
     video_selection_ = rp::LocalStart::apply_server_type(
-        requested_video(), ctrl_->session->server_type(),
-        configuration_.video.auto_downgrade);
+        requested_video(), configuration_.console.target,
+        ctrl_->session->server_type(), configuration_.video.auto_downgrade);
     auto inputs = calibration_inputs();
     auto candidate = std::move(*pending_data_route_);
     pending_data_route_.reset();

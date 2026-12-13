@@ -76,6 +76,7 @@ class VideoReorderQueue {
   ///
   /// @param sequence The unit's packet index.
   /// @param unit The unit.
+  /// @param ready Receives the units released in order by the move.
   void insert(std::uint16_t sequence, takion::AvPacketValues unit,
               std::vector<takion::AvPacketValues>& ready);
 

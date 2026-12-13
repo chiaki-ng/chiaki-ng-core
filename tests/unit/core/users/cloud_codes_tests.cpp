@@ -18,7 +18,7 @@ namespace {
 namespace platform = libchiaking::platform;
 using libchiaking::psn::auth::GkStep;
 using libchiaking::users::SignInState;
-using Kind = CloudAuthorisation::Kind;
+using AuthKind = CloudAuthorisation::Kind;
 using Platform = CloudAuthorisation::Platform;
 using Service = CloudAuthorisation::Service;
 
@@ -64,7 +64,7 @@ TEST_F(CloudCodes, AreGrantedClientFirstThenServer) {
 TEST_F(CloudCodes, StopAtAFailedClientCodeWithoutExpiring) {
   provider.fail_call = 1;
   const auto granted = CloudAuthorisation::codes(provider, *player.user, ids);
-  EXPECT_TRUE(CloudAuthorisation::code_refused_as(granted, Kind::transport));
+  EXPECT_TRUE(CloudAuthorisation::code_refused_as(granted, AuthKind::transport));
   EXPECT_EQ(provider.calls, 1U);
   EXPECT_EQ(granted.steps, std::vector<GkStep>{GkStep::client});
   EXPECT_FALSE(player.user->is_expired());
@@ -74,7 +74,7 @@ TEST_F(CloudCodes, ExpireTheSignInWhenTheServerCodeIsRejected) {
   provider.reject_call = 2;
   const auto granted = CloudAuthorisation::codes(provider, *player.user, ids);
   ASSERT_TRUE(
-      CloudAuthorisation::code_refused_as(granted, Kind::rejected, 200));
+      CloudAuthorisation::code_refused_as(granted, AuthKind::rejected, 200));
   EXPECT_EQ(provider.calls, 2U);
   EXPECT_TRUE(granted.codes.error().authorisation()->denied());
   EXPECT_EQ(granted.steps, both);
@@ -84,7 +84,7 @@ TEST_F(CloudCodes, ExpireTheSignInWhenTheServerCodeIsRejected) {
 TEST_F(CloudCodes, AreCancelledWhenTheServerCodeIsCancelled) {
   provider.cancel_call = 2;
   const auto granted = CloudAuthorisation::codes(provider, *player.user, ids);
-  ASSERT_TRUE(CloudAuthorisation::code_refused_as(granted, Kind::cancelled));
+  ASSERT_TRUE(CloudAuthorisation::code_refused_as(granted, AuthKind::cancelled));
   EXPECT_TRUE(granted.codes.error().is_cancelled());
   EXPECT_EQ(provider.calls, 2U);
   EXPECT_EQ(granted.steps, both);
@@ -97,7 +97,7 @@ TEST_F(CloudCodes, RefuseAnInvalidClientIdBeforeSending) {
   const auto granted =
       CloudAuthorisation::codes(provider, *player.user, invalid);
   EXPECT_TRUE(
-      CloudAuthorisation::code_refused_as(granted, Kind::invalid_request));
+      CloudAuthorisation::code_refused_as(granted, AuthKind::invalid_request));
   EXPECT_EQ(provider.calls, 0U);
   EXPECT_TRUE(granted.steps.empty());
   EXPECT_FALSE(player.user->is_expired());
@@ -112,7 +112,7 @@ TEST_F(CloudCodes, AreNotAskedOnceTheCallerHasStopped) {
   const auto granted = CloudAuthorisation::codes(
       provider, *player.user, ids, Service::cloud_stream, Platform::ps5,
       platform::StopToken{std::make_shared<test_support::Stopped>()});
-  ASSERT_TRUE(CloudAuthorisation::code_refused_as(granted, Kind::cancelled));
+  ASSERT_TRUE(CloudAuthorisation::code_refused_as(granted, AuthKind::cancelled));
   EXPECT_TRUE(granted.codes.error().is_cancelled());
   EXPECT_EQ(provider.calls, 0U);
 }
@@ -163,7 +163,7 @@ TEST_F(CloudCodes, ReportAServerErrorWithoutExpiring) {
       CloudAuthorisation::codes(provider, *player.user, shared_ids,
                                 Service::legacy_cloud_stream, Platform::ps4);
   ASSERT_TRUE(
-      CloudAuthorisation::code_refused_as(granted, Kind::server_error, 500));
+      CloudAuthorisation::code_refused_as(granted, AuthKind::server_error, 500));
   EXPECT_EQ(provider.calls, 2U);
   EXPECT_FALSE(granted.codes.error().expires_sign_in());
   EXPECT_FALSE(player.user->is_expired());
@@ -173,7 +173,7 @@ TEST_F(CloudCodes, RefuseTheCloudServiceOnThePs4BeforeSending) {
   const auto granted = CloudAuthorisation::codes(
       provider, *player.user, shared_ids, Service::cloud_stream, Platform::ps4);
   EXPECT_TRUE(
-      CloudAuthorisation::code_refused_as(granted, Kind::invalid_request));
+      CloudAuthorisation::code_refused_as(granted, AuthKind::invalid_request));
   EXPECT_EQ(provider.calls, 0U);
 }
 

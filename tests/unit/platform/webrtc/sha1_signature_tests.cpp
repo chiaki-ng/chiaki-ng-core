@@ -31,7 +31,7 @@ pf::DefaultThreadingProvider threading;
 pf::SteadyClock steady;
 pf::Sleeper sleeper{threading, steady};
 
-auto now() -> std::chrono::microseconds {
+auto signing_now() -> std::chrono::microseconds {
   return std::chrono::microseconds{
       static_cast<std::int64_t>(steady.now_microseconds())};
 }
@@ -100,8 +100,8 @@ class Sha1OnlyPeer {
   }
 
   auto offer() -> std::string {
-    const auto deadline = now() + std::chrono::seconds{10};
-    while (!gathered_ && now() < deadline)
+    const auto deadline = signing_now() + std::chrono::seconds{10};
+    while (!gathered_ && signing_now() < deadline)
       sleeper.sleep_for(std::chrono::milliseconds{10});
     EXPECT_TRUE(gathered_.load()) << "the peer did not gather candidates";
     std::array<char, 4096> ice{};
@@ -239,8 +239,8 @@ auto connect(bool accept_sha1_signatures) -> Outcome {
   Sha1OnlyPeer peer;
 
   EXPECT_TRUE(connection.answer(peer.offer()));
-  const auto deadline = now() + std::chrono::seconds{10};
-  while (now() < deadline) {
+  const auto deadline = signing_now() + std::chrono::seconds{10};
+  while (signing_now() < deadline) {
     peer.pump();
     auto event = connection.next_event({}, std::chrono::milliseconds{20});
     if (!event || !*event) continue;

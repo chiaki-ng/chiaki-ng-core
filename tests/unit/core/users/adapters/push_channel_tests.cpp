@@ -23,7 +23,7 @@ namespace {
 
 namespace pf = libchiaking::platform;
 using libchiaking::users::PushChannel;
-using Kind = PushChannel::News::Kind;
+using NewsKind = PushChannel::News::Kind;
 using test_support::psn::Reply;
 
 constexpr std::uint64_t account = 4242424242ULL;
@@ -134,7 +134,7 @@ class Ear final : public PushChannel::Listener {
     news_.push_back(news.kind);
   }
 
-  auto news() -> std::vector<Kind> {
+  auto news() -> std::vector<NewsKind> {
     const pf::Lock lock{mutex_};
     return news_;
   }
@@ -146,7 +146,7 @@ class Ear final : public PushChannel::Listener {
 
  private:
   pf::Mutex mutex_{test_support::process_threading()};
-  std::vector<Kind> news_;
+  std::vector<NewsKind> news_;
   std::vector<std::string> pushes_;
 };
 
@@ -196,16 +196,16 @@ TEST_F(PushChannelSharing, OpensOneConnectionAndHandsEveryListenerEachPush) {
   Ear visit;
   auto first = subscribe(alerts);
   ASSERT_TRUE(
-      eventually([&] { return alerts.news() == std::vector{Kind::opened}; }));
+      eventually([&] { return alerts.news() == std::vector{NewsKind::opened}; }));
   EXPECT_TRUE(server.mobile);
 
   auto second = subscribe(visit);
-  EXPECT_EQ(visit.news(), std::vector{Kind::opened});
+  EXPECT_EQ(visit.news(), std::vector{NewsKind::opened});
   server.pipe.push(party_push("party-1"));
   ASSERT_TRUE(
       eventually([&] { return alerts.pushes() == 1 && visit.pushes() == 1; }));
   EXPECT_EQ(server.connects, 1);
-  EXPECT_EQ(alerts.news(), std::vector{Kind::opened});
+  EXPECT_EQ(alerts.news(), std::vector{NewsKind::opened});
 }
 
 TEST_F(PushChannelSharing, AListenerHearsNothingOnceItsSubscriptionEnds) {
@@ -234,7 +234,7 @@ TEST_F(PushChannelSharing,
   Ear visit;
   auto again = subscribe(visit);
   ASSERT_TRUE(
-      eventually([&] { return visit.news() == std::vector{Kind::opened}; }));
+      eventually([&] { return visit.news() == std::vector{NewsKind::opened}; }));
   EXPECT_EQ(server.connects, 2);
 }
 
@@ -245,13 +245,13 @@ TEST_F(PushChannelSharing,
   Ear alerts;
   auto first = subscribe(alerts);
   ASSERT_TRUE(eventually(
-      [&] { return alerts.news() == std::vector{Kind::open_failed}; }));
+      [&] { return alerts.news() == std::vector{NewsKind::open_failed}; }));
   server.accepting = true;
   Ear visit;
   auto second = subscribe(visit);
   ASSERT_TRUE(
-      eventually([&] { return visit.news() == std::vector{Kind::opened}; }));
-  EXPECT_EQ(alerts.news(), (std::vector{Kind::open_failed, Kind::reopened}));
+      eventually([&] { return visit.news() == std::vector{NewsKind::opened}; }));
+  EXPECT_EQ(alerts.news(), (std::vector{NewsKind::open_failed, NewsKind::reopened}));
   EXPECT_EQ(server.connects, 2);
 }
 
@@ -273,7 +273,7 @@ TEST_F(PushChannelSharing, ListenersComingAndGoingDoNotUndoTheBackoff) {
   }
   test_support::LiveProviders::nap(std::chrono::milliseconds{200});
   EXPECT_EQ(server.connects, 2);
-  EXPECT_EQ(visit.news(), (std::vector{Kind::open_failed, Kind::open_failed}));
+  EXPECT_EQ(visit.news(), (std::vector{NewsKind::open_failed, NewsKind::open_failed}));
 }
 
 TEST_F(PushChannelSharing, AListenerArrivingWhileADropIsClosedIsNotToldOpen) {
@@ -289,10 +289,10 @@ TEST_F(PushChannelSharing, AListenerArrivingWhileADropIsClosedIsNotToldOpen) {
   EXPECT_TRUE(visit.news().empty());
   server.pipe.hold_close = false;
   ASSERT_TRUE(eventually([&] {
-    return visit.news() == std::vector{Kind::dropped, Kind::reopened};
+    return visit.news() == std::vector{NewsKind::dropped, NewsKind::reopened};
   }));
   EXPECT_EQ(alerts.news(),
-            (std::vector{Kind::opened, Kind::dropped, Kind::reopened}));
+            (std::vector{NewsKind::opened, NewsKind::dropped, NewsKind::reopened}));
   EXPECT_EQ(server.connects, 2);
 }
 
@@ -305,9 +305,9 @@ TEST_F(PushChannelSharing, ReopensAfterADropAndSaysPushesMayHaveBeenMissed) {
   server.pipe.drop();
   ASSERT_TRUE(eventually([&] { return visit.news().size() == 3; }));
   EXPECT_EQ(visit.news(),
-            (std::vector{Kind::opened, Kind::dropped, Kind::reopened}));
+            (std::vector{NewsKind::opened, NewsKind::dropped, NewsKind::reopened}));
   EXPECT_EQ(alerts.news(),
-            (std::vector{Kind::opened, Kind::dropped, Kind::reopened}));
+            (std::vector{NewsKind::opened, NewsKind::dropped, NewsKind::reopened}));
   EXPECT_EQ(server.connects, 2);
 }
 

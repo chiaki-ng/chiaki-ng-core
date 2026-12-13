@@ -13,14 +13,13 @@
 namespace play_test {
 namespace {
 
-using libchiaking::media::AudioDecoder;
 using libchiaking::media::AudioFormat;
 using libchiaking::media::VoiceEncoder;
 
 TEST(VoiceEncoder, EncodesSpeechADecoderReadsBack) {
   auto encoder = VoiceEncoder::create();
   ASSERT_TRUE(encoder);
-  auto decoder = AudioDecoder::create(
+  auto decoder = libchiaking::media::AudioDecoder::create(
       AudioFormat{.channels = 1, .bits = 16, .rate = 48000, .frame_size = 960});
   ASSERT_TRUE(decoder);
   std::array<std::int16_t, VoiceEncoder::samples_per_frame> pcm{};

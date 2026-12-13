@@ -47,6 +47,7 @@ ThreadPlacementPolicy::ThreadPlacementPolicy() noexcept
             background, link,   link,       background, background,
             link,       link,   link,       link,       link,
             stream,     background, background, video,  link,
+            stream,
         };
       }()) {}
 

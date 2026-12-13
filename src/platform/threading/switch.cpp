@@ -44,7 +44,7 @@ ThreadPlacementPolicy::ThreadPlacementPolicy() noexcept
         return std::array<ThreadPlacement, role_count>{
             session, network, network,  network, network,  network, network,
             network, network, feedback, session, session, session, feedback,
-            feedback,
+            feedback, session,
         };
       }()) {}
 

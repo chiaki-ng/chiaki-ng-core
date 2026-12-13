@@ -81,6 +81,8 @@ enum class ThreadRole : std::uint8_t {
   video,
   /// @brief Controller input reading, run by the app.
   input,
+  /// @brief Audio decoding and playback, run by the app.
+  audio,
 };
 
 /// @brief Hook a provider runs on a new thread before the thread's entry

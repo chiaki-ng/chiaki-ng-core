@@ -88,14 +88,14 @@ class ThreadPlacement {
 /// The standard policy keeps the system's shared core free: network roles
 /// (control, congestion, discovery, the discovery service, transport, its
 /// sending side, reliable UDP sending and hole punching) run on core 0,
-/// feedback on core 1, and session, registration, crypto and unspecified work
-/// on core 2. Every role runs at priority 0x2c with a 256 KiB stack. Core 3 is
+/// feedback on core 1, and session, registration, crypto, audio and
+/// unspecified work on core 2. Every role runs at priority 0x2c with a 256 KiB stack. Core 3 is
 /// only used for a role the host places there itself.
 class ThreadPlacementPolicy {
  public:
   /// @brief The number of roles a policy places.
   static constexpr std::size_t role_count =
-      static_cast<std::size_t>(ThreadRole::input) + 1;
+      static_cast<std::size_t>(ThreadRole::audio) + 1;
 
   /// @brief Builds the standard policy described above.
   ThreadPlacementPolicy() noexcept;

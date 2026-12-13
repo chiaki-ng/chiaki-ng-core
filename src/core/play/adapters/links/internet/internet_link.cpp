@@ -542,7 +542,10 @@ class InternetLink final : public Link,
       net::transport::rudp::ReliableChannel& channel) -> std::optional<Result> {
     auto received = ctrl_->session->receive_once(
         channel, crypto_, configuration_.console.target,
-        std::chrono::microseconds{rp::ctrl_receive_poll_us}, {});
+        stream_.streaming()
+            ? std::chrono::microseconds::zero()
+            : std::chrono::microseconds{rp::ctrl_receive_poll_us},
+        {});
     const auto& evidence = ctrl_->session->pump_state().last_receive;
     if (!received &&
         received.error() != play::internet::remote_ctrl::PumpError::timeout) {

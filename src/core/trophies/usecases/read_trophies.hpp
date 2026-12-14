@@ -184,7 +184,9 @@ class ReadTrophies {
   /// @brief When a kept answer is reused.
   Freshness freshness_;
   /// @brief The language fetches ask for; declared before records_, which
-  ///     reads it.
+  ///     reads it. Each fetch takes it once and keeps its answer only while it
+  ///     is unchanged, so no answer is kept under a language it was not asked
+  ///     in.
   TrophyLanguage language_;
   /// @brief The kept answers.
   cache::TrophyRecords records_;

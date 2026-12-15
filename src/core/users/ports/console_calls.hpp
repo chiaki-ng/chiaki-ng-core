@@ -11,6 +11,7 @@
 #include "src/core/psn/rest/user_notification/user_notifications.hpp"
 #include "src/core/psn/rest/user_profile/account_profile.hpp"
 #include "src/core/psn/rest/user_profile/friends.hpp"
+#include "src/core/users/adapters/push_channel.hpp"
 
 #include <libchiaking/detail/users/ps_user.hpp>
 #include "src/core/psn/auth/credentials.hpp"
@@ -46,15 +47,6 @@ class ConsoleCalls {
   ///
   /// @param user The user; must outlive this object.
   explicit ConsoleCalls(PsUser& user) noexcept;
-
-  /// @brief Where the user's push channel connects as a mobile client, and the
-  /// app token it opens with.
-  struct PushServer {
-    /// @brief The app token.
-    psn::auth::BearerToken token;
-    /// @brief The push server's host name.
-    std::string fqdn;
-  };
 
   /// @brief Reads one page of the consoles registered to the account, signed
   /// with the Remote Play token.
@@ -153,20 +145,19 @@ class ConsoleCalls {
       net::http::Client& http, std::span<const std::string> notification_ids,
       std::string_view state) -> Expected<void, Unanswered>;
 
-  /// @brief Finds the PSN push server for the user's push channel opened as
-  /// a mobile client, with the app token that opens it.
+  /// @brief Listens for the user's pushes, such as invitations and messages,
+  /// on the account's one push channel, which every other listener of the
+  /// user shares; see PushChannel::subscribe.
   ///
-  /// Renews the app token as installed_titles() does.
-  ///
-  /// @param http The client the request is sent through; its stop token
-  ///     cancels it.
-  /// @return The token and the server's host name.
-  /// @retval Unanswered::Reason::signed_out The user is off PSN.
-  /// @retval Unanswered::Reason::store_access_lapsed PS refused the app
-  ///     token after renewal.
-  /// @retval Unanswered::Reason Any failure of the renewal or the request.
-  [[nodiscard]] auto push_server(net::http::Client& http)
-      -> Expected<PushServer, Unanswered>;
+  /// @param websocket Opens the channel when nothing else holds it open; must
+  ///     outlive the subscription.
+  /// @param listener Told of every push and every change of the channel; must
+  ///     outlive the subscription.
+  /// @return The subscription, which stops listening when it ends.
+  /// @retval PushChannel::Refusal As PushChannel::subscribe().
+  [[nodiscard]] auto listen_for_pushes(platform::WebSocketProvider& websocket,
+                                       PushChannel::Listener& listener)
+      -> Expected<PushChannel::Subscription, PushChannel::Refusal>;
 
   /// @brief Reads another account's profile, such as the online id of a
   /// friend who sent an invitation, signed with the app token.
@@ -476,6 +467,8 @@ class ConsoleCalls {
 
   /// @brief The user the calls are made for.
   PsUser::Core& user_;
+  /// @brief The same user, as the push channel takes it.
+  PsUser& owner_;
 };
 
 }  // namespace libchiaking::users

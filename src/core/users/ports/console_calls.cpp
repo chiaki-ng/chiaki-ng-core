@@ -1,6 +1,5 @@
 #include "src/core/users/ports/console_calls.hpp"
 
-#include "src/core/psn/rest/push/push.hpp"
 #include "src/core/users/ports/authorised_request.hpp"
 
 #include <utility>
@@ -8,7 +7,7 @@
 namespace libchiaking::users {
 
 ConsoleCalls::ConsoleCalls(PsUser& user) noexcept
-    : user_(PsUser::Core::of(user)) {}
+    : user_(PsUser::Core::of(user)), owner_(user) {}
 
 auto ConsoleCalls::played_titles(net::http::Client& http, std::size_t offset,
                                  std::size_t maximum_response_bytes)
@@ -71,18 +70,6 @@ auto ConsoleCalls::set_notification_state(
       });
   if (!changed) return unexpected(changed.error());
   return {};
-}
-
-auto ConsoleCalls::push_server(net::http::Client& http)
-    -> Expected<PushServer, Unanswered> {
-  std::optional<psn::auth::BearerToken> used;
-  auto fqdn = request().asked_of_console_directory<std::string>(
-      http, [&](psn::auth::BearerToken token) {
-        used.emplace(token.clone());
-        return psn::rest::Push{http, std::move(token)}.server_address();
-      });
-  if (!fqdn) return unexpected(fqdn.error());
-  return PushServer{std::move(*used), std::move(fqdn.value())};
 }
 
 auto ConsoleCalls::profile(net::http::Client& http, AccountId account)
@@ -317,6 +304,12 @@ auto ConsoleCalls::consoles_page(net::http::Client& http, std::size_t offset,
   user_.distrust_remote_play_access(*token);
   return unexpected(Unanswered{Reason::remote_play_access_missing,
                                page.error().http_status()});
+}
+
+auto ConsoleCalls::listen_for_pushes(platform::WebSocketProvider& websocket,
+                                     PushChannel::Listener& listener)
+    -> Expected<PushChannel::Subscription, PushChannel::Refusal> {
+  return PushChannel::subscribe(owner_, websocket, listener);
 }
 
 }  // namespace libchiaking::users

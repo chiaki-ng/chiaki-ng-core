@@ -87,6 +87,10 @@ class RecordingPlatform final : public platform::PlatformFactory {
   ///
   /// @return The host's provider, which is a stand-in when it has none.
   auto secure_datagram() noexcept -> platform::SecureDatagramProvider& override;
+  /// @brief Returns the host's WebRTC provider.
+  ///
+  /// @return The host's provider, which is a stand-in when it has none.
+  auto peer_connection() noexcept -> platform::PeerConnectionProvider& override;
   /// @brief Returns the host's diagnostics provider.
   ///
   /// @return The host's provider, which is a stand-in when it has none.

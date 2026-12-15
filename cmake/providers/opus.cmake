@@ -9,6 +9,7 @@ endif()
 if(TARGET PkgConfig::LIBCHIAKING_OPUS)
     add_library(libchiaking_media_opus STATIC
         src/core/media/adapters/microphone_encoder.cpp
+        src/core/media/adapters/voice_encoder.cpp
         src/core/media/adapters/audio_decoder.cpp)
     target_include_directories(libchiaking_media_opus
         PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

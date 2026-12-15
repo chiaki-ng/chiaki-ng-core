@@ -22,6 +22,8 @@ PlatformInfo DefaultPlatformFactory::info() const noexcept {
   if (gateway_ != nullptr) capabilities |= PlatformCapability::gateway_mapping;
   if (secure_datagram_ != nullptr)
     capabilities |= PlatformCapability::secure_datagram;
+  if (peer_connection_ != nullptr)
+    capabilities |= PlatformCapability::peer_connection;
   if (diagnostics_ != nullptr)
     capabilities = capabilities | PlatformCapability::diagnostics;
 

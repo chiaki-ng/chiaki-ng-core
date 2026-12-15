@@ -29,6 +29,13 @@ endif()
 
 set(LIBCHIAKING_PLATFORM_AIA_ROOTS_SOURCE src/platform/websocket/curl/aia_roots_none.cpp)
 set(LIBCHIAKING_PLATFORM_AIA_ROOTS_LIBRARIES)
+# An OpenSSL libcurl built without a CA bundle falls back to OpenSSL's default
+# paths, so chain recovery may too; Apple builds verify through SecTrust.
+if(APPLE)
+    set(LIBCHIAKING_PLATFORM_AIA_DEFAULT_PATHS OFF)
+else()
+    set(LIBCHIAKING_PLATFORM_AIA_DEFAULT_PATHS ON)
+endif()
 set(LIBCHIAKING_PLATFORM_CURL_DEFINITIONS)
 set(LIBCHIAKING_PLATFORM_GATEWAY_LIBRARIES)
 set(LIBCHIAKING_PLATFORM_MINIUPNPC_STATIC_DEFINITIONS)

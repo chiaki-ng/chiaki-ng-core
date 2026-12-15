@@ -75,9 +75,10 @@ public entry point. A context that other contexts call into also has a
 
 - A port is named for its caller. `src/core/users/ports` holds
   libchiaking::users::CatalogCalls, libchiaking::users::ConsoleCalls,
-  libchiaking::users::PlayCalls, libchiaking::users::TrophyCalls and
-  libchiaking::users::MessageCalls, with libchiaking::users::MembershipCalls
-  for the users context's own membership questions and
+  libchiaking::users::PlayCalls, libchiaking::users::TrophyCalls,
+  libchiaking::users::MessageCalls and libchiaking::users::PartyCalls, with
+  libchiaking::users::MembershipCalls for the users context's own membership
+  questions and
   libchiaking::users::RemotePlayAccess, the token PlayCalls lends. The
   catalog includes only its own port, and so sees nothing the play context
   may ask.
@@ -261,6 +262,11 @@ belongs in `adapters/`.
 | A request to the console over TCP | `src/core/net/protocol/remote_play/tcp_exchange.hpp` |
 | Moving control onto RUDP | `src/core/net/protocol/remote_play/rudp_switch.hpp` |
 | The RUDP handshake | `src/core/net/transport/rudp/rudp_handshake_lifecycle.hpp` |
+| The RUDP handshake on a party member's data channel | `src/core/net/transport/rudp/channel_handshake.hpp` |
+| An account's shared PSN push channel | `src/core/users/model/push_channel_lifecycle.hpp` |
+| A visit to a party's voice chat | `src/core/party/model/voice_lifecycle.hpp` |
+| The direct path to one party member | `src/core/party/model/direct_link.hpp` |
+| A party member's greeting channel | `src/core/party/model/member_greeting.hpp` |
 | The stream handshake | `src/core/net/protocol/remote_play/stream/active_handshake_lifecycle.hpp` |
 | A calibrated home stream | `src/core/net/protocol/remote_play/stream/local_start_lifecycle.hpp` |
 | Takion handshake and client | `src/core/net/protocol/takion/` |

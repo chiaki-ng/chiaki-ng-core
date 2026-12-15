@@ -42,6 +42,8 @@ enum class HttpArea : std::uint8_t {
   messages,
   /// @brief Starting and running sessions, including cloud streaming.
   play,
+  /// @brief Party voice chat: joining parties and PSN's voice bridge.
+  party,
   /// @brief A call that came through none of the contexts above.
   other,
 };

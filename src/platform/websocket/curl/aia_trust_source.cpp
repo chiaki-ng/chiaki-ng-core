@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdio>
 #include <filesystem>
+#include <string>
 #include <utility>
 
 namespace libchiaking::platform::detail {
@@ -17,8 +18,20 @@ class AiaTrustSource::CaFile final : public AiaTrustSource {
 
   auto bundle(std::string_view intermediates) const
       -> std::optional<std::string> override {
+    return with_ca_file(trust().ca_file, intermediates);
+  }
+
+  /// @brief Reads a CA file and appends the intermediates to its roots.
+  ///
+  /// @param ca_file The CA file.
+  /// @param intermediates The recovered intermediates, as PEM.
+  /// @return The bundle; nothing without intermediates or when the file
+  ///     cannot be read.
+  static auto with_ca_file(const std::string& ca_file,
+                           std::string_view intermediates)
+      -> std::optional<std::string> {
     if (intermediates.empty()) return std::nullopt;
-    std::FILE* file = std::fopen(trust().ca_file.c_str(), "rb");
+    std::FILE* file = std::fopen(ca_file.c_str(), "rb");
     if (file == nullptr) return std::nullopt;
     std::string bundle;
     std::array<char, chunk_size> chunk{};
@@ -66,6 +79,31 @@ class AiaTrustSource::NativeStore final : public AiaTrustSource {
 
   auto name() const noexcept -> std::string_view override {
     return "native store";
+  }
+};
+
+class AiaTrustSource::DefaultPaths final : public AiaTrustSource {
+ public:
+  explicit DefaultPaths(AiaTrust trust) noexcept
+      : AiaTrustSource(std::move(trust), true) {}
+
+  auto bundle(std::string_view intermediates) const
+      -> std::optional<std::string> override {
+    // Without a default CA file the roots come from the CA directory, which
+    // libcurl still loads beside the blob.
+    if (trust().ca_file.empty())
+      return intermediates.empty()
+                 ? std::nullopt
+                 : std::optional<std::string>{std::string(intermediates)};
+    return CaFile::with_ca_file(trust().ca_file, intermediates);
+  }
+
+  auto ssl_options() const noexcept -> long override {
+    return static_cast<long>(CURLSSLOPT_NO_PARTIALCHAIN);
+  }
+
+  auto name() const noexcept -> std::string_view override {
+    return "default paths";
   }
 };
 
@@ -170,8 +208,26 @@ auto AiaTrustSource::select() -> std::unique_ptr<AiaTrustSource> {
     return std::make_unique<CaFile>(std::move(located_trust));
   AiaTrust trust;
   trust.roots = AiaChain::native_roots();
-  if (trust.roots.empty()) return std::make_unique<Unavailable>();
-  return std::make_unique<NativeStore>(std::move(trust));
+  if (!trust.roots.empty())
+    return std::make_unique<NativeStore>(std::move(trust));
+  // An OpenSSL libcurl built with neither a CA file nor a CA directory (as
+  // nixpkgs builds it, with --with-ca-fallback) verifies against OpenSSL's
+  // default paths. The platform's CMake turns this off where libcurl verifies
+  // otherwise, such as through SecTrust on Apple.
+#if !defined(LIBCHIAKING_CURL_AIA_DEFAULT_PATHS)
+  const bool openssl_defaults = false;
+#else
+  const bool openssl_defaults =
+      file == nullptr && path == nullptr &&
+      (backend_named(backend, "OpenSSL") || backend_named(backend, "LibreSSL") ||
+       backend_named(backend, "BoringSSL") || backend_named(backend, "quictls") ||
+       backend_named(backend, "AWS-LC"));
+#endif
+  if (!openssl_defaults) return std::make_unique<Unavailable>();
+  AiaTrust defaults = AiaChain::default_locations();
+  if (defaults.ca_file.empty() && defaults.ca_path.empty())
+    return std::make_unique<Unavailable>();
+  return std::make_unique<DefaultPaths>(std::move(defaults));
 }
 
 }  // namespace libchiaking::platform::detail

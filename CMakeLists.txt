@@ -28,6 +28,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Core.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/providers/crypto.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/providers/curl.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/providers/gateway.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/providers/webrtc.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/providers/default_platform.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/providers/opus.cmake")
 

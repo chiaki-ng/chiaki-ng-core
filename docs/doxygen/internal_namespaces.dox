@@ -5,6 +5,9 @@
 /// @namespace libchiaking::users::qr_sign_in_lifecycle
 /// @brief The state machine of a sign-in by an approved QR code.
 
+/// @namespace libchiaking::users::push_channel
+/// @brief The state machine of an account's shared PSN push channel.
+
 /// @namespace libchiaking::catalog::cache
 /// @brief The catalog's records on disk and the answers it holds in memory between requests.
 
@@ -40,6 +43,27 @@
 ///
 /// @namespace libchiaking::messages::usecases
 /// @brief The messages context's use case: talking to PSN's message groups.
+///
+/// @namespace libchiaking::party
+/// @brief The party context's face and its voice visit.
+///
+/// @namespace libchiaking::party::usecases
+/// @brief The party context's use case: joining a party's voice chat.
+///
+/// @namespace libchiaking::party::voice_lifecycle
+/// @brief The state machine of one visit to a party's voice chat.
+///
+/// @namespace libchiaking::party::direct_link
+/// @brief The state machine of the direct path to one party member, beside
+/// the voice bridge.
+///
+/// @namespace libchiaking::party::member_greeting
+/// @brief The state machine of one party member greeting channel.
+///
+/// @namespace libchiaking::psn::party
+/// @brief PSN parties' wire formats: session message packets,
+/// divided messages, member properties, signalling and the voice bridge's
+/// control requests.
 ///
 /// @namespace libchiaking::trophies::cache
 /// @brief The trophies kept in the record store between runs, per account.
@@ -242,6 +266,10 @@
 /// @namespace libchiaking::net::transport::rudp::handshake_lifecycle
 /// @brief The states, events and Boost.SML table of the RUDP init and cookie
 /// handshake.
+///
+/// @namespace libchiaking::net::transport::rudp::channel_handshake
+/// @brief The state machine of the RUDP handshake on a party member's data
+/// channel.
 
 /// @namespace libchiaking::net::nat
 /// @brief Getting through NATs: public address discovery, Remote Play hole

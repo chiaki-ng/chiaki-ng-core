@@ -53,6 +53,8 @@ class DefaultPlatform::Providers {
   CurlWebSocketProvider websocket{threading, clock};
   std::unique_ptr<GatewayProvider> gateway{
       make_gateway_provider(threading, clock)};
+  std::unique_ptr<PeerConnectionProvider> peer_connection{
+      make_peer_connection_provider(threading, clock)};
   diagnostics::ApiCapture api_capture;
   diagnostics::TracedHttpProvider http{http_backend, log, clock, &api_capture,
                                        log.attempt()};
@@ -66,7 +68,8 @@ class DefaultPlatform::Providers {
                         .websocket = &websocket,
                         .diagnostics = &log,
                         .gateway = gateway.get(),
-                        .secure_datagram = secure_datagram}};
+                        .secure_datagram = secure_datagram,
+                        .peer_connection = peer_connection.get()}};
 };
 
 DefaultPlatform::DefaultPlatform() : DefaultPlatform(HttpTransportSettings{}) {}

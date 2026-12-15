@@ -734,8 +734,13 @@ auto ActiveWebSocketConnection::connect(ThreadingProvider& threading,
         aia_blob.data = const_cast<char*>(aia_bundle->data());
         aia_blob.len = aia_bundle->size();
         aia_blob.flags = CURL_BLOB_COPY;
+        // The blob replaces the CA file and OpenSSL's default paths, but not a
+        // CA directory, so the trust source's directory stays loaded.
+        const auto& ca_path = aia_source->trust().ca_path;
         if (set(CURLOPT_SSL_OPTIONS, aia_source->ssl_options()) != CURLE_OK ||
-            set(CURLOPT_CAINFO_BLOB, &aia_blob) != CURLE_OK)
+            set(CURLOPT_CAINFO_BLOB, &aia_blob) != CURLE_OK ||
+            (!ca_path.empty() &&
+             set(CURLOPT_CAPATH, ca_path.c_str()) != CURLE_OK))
           return unexpected(WebSocketError::tls_trust_failed);
       }
 #endif

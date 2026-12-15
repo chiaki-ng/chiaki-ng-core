@@ -131,6 +131,10 @@ class MockFactory final : public PlatformFactory {
       override {
     return default_.secure_datagram();
   }
+  libchiaking::platform::PeerConnectionProvider& peer_connection() noexcept
+      override {
+    return default_.peer_connection();
+  }
 
  private:
   DefaultPlatformFactory default_;

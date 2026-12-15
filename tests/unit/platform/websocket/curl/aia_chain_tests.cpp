@@ -8,6 +8,9 @@
 #include <gtest/gtest.h>
 
 #include <cstddef>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
@@ -211,6 +214,95 @@ TEST_F(CurlAiaChain, RejectsAnIntermediateThatNoTrustedRootSigned) {
       },
       untrusted);
   EXPECT_FALSE(rejected);
+}
+
+class CurlAiaDefaultLocations : public CurlAiaChain {
+ protected:
+  void SetUp() override {
+    CurlAiaChain::SetUp();
+    saved_file = saved("SSL_CERT_FILE");
+    saved_dir = saved("SSL_CERT_DIR");
+    // Each test gets its own directory, since ctest runs them in parallel.
+    directory = std::filesystem::temp_directory_path() /
+                ("libchiaking_aia_default_locations_" +
+                 std::string(testing::UnitTest::GetInstance()
+                                 ->current_test_info()
+                                 ->name()));
+    std::filesystem::remove_all(directory);
+    ASSERT_TRUE(std::filesystem::create_directories(directory));
+    bundle = directory / "roots.pem";
+    const Bytes root_pem = pem(root.get());
+    std::ofstream(bundle, std::ios::binary)
+        .write(reinterpret_cast<const char*>(root_pem.data()),
+               static_cast<std::streamsize>(root_pem.size()));
+  }
+
+  void TearDown() override {
+    set("SSL_CERT_FILE", saved_file ? saved_file->c_str() : nullptr);
+    set("SSL_CERT_DIR", saved_dir ? saved_dir->c_str() : nullptr);
+    std::filesystem::remove_all(directory);
+    CurlAiaChain::TearDown();
+  }
+
+  static std::optional<std::string> saved(const char* variable) {
+    const char* value = std::getenv(variable);
+    return value != nullptr ? std::optional<std::string>{value} : std::nullopt;
+  }
+
+  static void set(const char* variable, const char* value) {
+#ifdef _WIN32
+    _putenv_s(variable, value != nullptr ? value : "");
+#else
+    if (value != nullptr)
+      setenv(variable, value, 1);
+    else
+      unsetenv(variable);
+#endif
+  }
+
+  std::filesystem::path directory;
+  std::filesystem::path bundle;
+  std::optional<std::string> saved_file;
+  std::optional<std::string> saved_dir;
+};
+
+TEST_F(CurlAiaDefaultLocations, FollowTheEnvironmentLikeOpenSSL) {
+  set("SSL_CERT_FILE", bundle.string().c_str());
+  set("SSL_CERT_DIR", directory.string().c_str());
+  const auto locations = detail::AiaChain::default_locations();
+  EXPECT_EQ(locations.ca_file, bundle.string());
+  EXPECT_EQ(locations.ca_path, directory.string());
+  EXPECT_TRUE(locations.roots.empty());
+}
+
+TEST_F(CurlAiaDefaultLocations, LeaveOutLocationsThatDoNotExist) {
+  set("SSL_CERT_FILE", (directory / "missing.pem").string().c_str());
+  set("SSL_CERT_DIR", (directory / "missing").string().c_str());
+  const auto locations = detail::AiaChain::default_locations();
+  EXPECT_TRUE(locations.ca_file.empty());
+  EXPECT_TRUE(locations.ca_path.empty());
+}
+
+TEST_F(CurlAiaDefaultLocations, KeepADirectoryListWithAnEntryThatExists) {
+  const std::string separator =
+      std::filesystem::path::preferred_separator == '\\' ? ";" : ":";
+  const std::string list =
+      (directory / "missing").string() + separator + directory.string();
+  set("SSL_CERT_DIR", list.c_str());
+  EXPECT_EQ(detail::AiaChain::default_locations().ca_path, list);
+}
+
+TEST_F(CurlAiaDefaultLocations, RecoverAChainAgainstTheDefaultFile) {
+  set("SSL_CERT_FILE", bundle.string().c_str());
+  set("SSL_CERT_DIR", (directory / "missing").string().c_str());
+  const auto recovered = detail::AiaChain::recover_intermediates(
+      leaf_der,
+      [&](const std::string&) -> std::optional<Bytes> {
+        return intermediate_der;
+      },
+      detail::AiaChain::default_locations());
+  ASSERT_TRUE(recovered);
+  EXPECT_FALSE(recovered->empty());
 }
 
 }  // namespace

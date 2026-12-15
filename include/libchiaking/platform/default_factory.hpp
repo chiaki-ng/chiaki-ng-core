@@ -12,6 +12,7 @@
 #include <libchiaking/platform/runtime/clock_provider.hpp>
 #include <libchiaking/platform/runtime/random_provider.hpp>
 #include <libchiaking/platform/runtime/threading.hpp>
+#include <libchiaking/platform/webrtc/absent.hpp>
 #include <libchiaking/platform/websocket/absent.hpp>
 
 namespace libchiaking::platform {
@@ -59,7 +60,8 @@ class DefaultPlatformFactory final : public PlatformFactory {
         websocket_(providers.websocket),
         diagnostics_(providers.diagnostics),
         gateway_(providers.gateway),
-        secure_datagram_(providers.secure_datagram) {}
+        secure_datagram_(providers.secure_datagram),
+        peer_connection_(providers.peer_connection) {}
 
   /// @brief Reports the ports this factory currently supplies.
   ///
@@ -123,6 +125,14 @@ class DefaultPlatformFactory final : public PlatformFactory {
     return secure_datagram_ != nullptr ? *secure_datagram_
                                        : absent_secure_datagram_;
   }
+  /// @brief The WebRTC provider. See PlatformFactory::peer_connection.
+  ///
+  /// @return The provider passed at construction, or the owned
+  ///     AbsentPeerConnectionProvider.
+  PeerConnectionProvider& peer_connection() noexcept override {
+    return peer_connection_ != nullptr ? *peer_connection_
+                                       : absent_peer_connection_;
+  }
 
  private:
   DefaultThreadingProvider threading_;
@@ -147,6 +157,8 @@ class DefaultPlatformFactory final : public PlatformFactory {
   AbsentGatewayProvider absent_gateway_;
   SecureDatagramProvider* secure_datagram_{nullptr};
   AbsentSecureDatagramProvider absent_secure_datagram_;
+  PeerConnectionProvider* peer_connection_{nullptr};
+  AbsentPeerConnectionProvider absent_peer_connection_;
 };
 
 }  // namespace libchiaking::platform

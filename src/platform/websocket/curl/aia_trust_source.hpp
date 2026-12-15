@@ -68,6 +68,7 @@ class AiaTrustSource {
  private:
   class CaFile;
   class NativeStore;
+  class DefaultPaths;
   class SecureChannel;
   class Libnx;
   class Unavailable;

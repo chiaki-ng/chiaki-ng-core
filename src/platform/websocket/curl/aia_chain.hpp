@@ -115,6 +115,19 @@ class AiaChain {
       std::span<const std::vector<std::byte>> certificates)
       -> std::optional<std::string>;
 
+  /// @brief Reads the CA file and directory of OpenSSL's default paths, which
+  /// libcurl built without a CA bundle (as nixpkgs builds it) verifies
+  /// against.
+  ///
+  /// Honours `SSL_CERT_FILE` and `SSL_CERT_DIR` as OpenSSL does. Reads the
+  /// environment on every call. Defined with the TLS library, in
+  /// aia_chain.cpp and aia_chain_mbedtls.cpp.
+  ///
+  /// @return The locations that exist as `ca_file` and `ca_path`, each empty
+  ///     when it does not; a directory list is kept whole when any of its
+  ///     entries exists. Both empty under mbedTLS.
+  static auto default_locations() -> AiaTrust;
+
  private:
   /// @brief The OpenSSL parsing, trust loading and verification behind the
   /// public functions.

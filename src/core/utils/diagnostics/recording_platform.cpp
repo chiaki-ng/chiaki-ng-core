@@ -132,6 +132,10 @@ auto RecordingPlatform::secure_datagram() noexcept
     -> platform::SecureDatagramProvider& {
   return platform_.secure_datagram();
 }
+auto RecordingPlatform::peer_connection() noexcept
+    -> platform::PeerConnectionProvider& {
+  return platform_.peer_connection();
+}
 auto RecordingPlatform::diagnostics() noexcept
     -> platform::DiagnosticsProvider& {
   return platform_.diagnostics();

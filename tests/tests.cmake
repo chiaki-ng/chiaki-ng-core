@@ -167,6 +167,8 @@ libchiaking_gtest_domain(core/play/core LIBS libchiaking libchiaking_test_crypto
     DEFINES LIBCHIAKING_HAS_PS5_CLOUD_LAUNCH=$<BOOL:${LIBCHIAKING_PS5_CLOUD_LAUNCH}>
         LIBCHIAKING_HAS_PS4_CLOUD_LAUNCH=$<BOOL:${LIBCHIAKING_PS4_CLOUD_LAUNCH}>
     FOLDERS core/play/model core/play/usecases core/play/adapters/cloud_launch core/play/adapters/start)
+libchiaking_gtest_domain(core/party LIBS libchiaking_chiaki_ng libchiaking_media_opus
+    IF TARGET libchiaking_media_opus)
 libchiaking_gtest_domain(platform/gateway LIBS libchiaking
     SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/gateway/miniupnpc.cpp"
     IF LIBCHIAKING_MINIUPNPC AND LIBCHIAKING_MINIUPNPC_INCLUDE_DIR AND LIBCHIAKING_MINIUPNPC_LIBRARY)
@@ -223,6 +225,7 @@ libchiaking_gtest_domain(core/net/transport
     LIBS libchiaking)
 libchiaking_gtest_domain(platform/net/posix LIBS libchiaking IF NOT WIN32)
 libchiaking_gtest_domain(platform/net/win32 LIBS libchiaking IF WIN32)
+libchiaking_gtest_domain(platform/webrtc LIBS libchiaking_webrtc IF LIBCHIAKING_HAS_LIBDATACHANNEL)
 libchiaking_gtest_domain(platform/crypto/openssl LIBS libchiaking_crypto_openssl libchiaking
     IF TARGET libchiaking_crypto_openssl)
 libchiaking_gtest_domain(platform/crypto/boringssl LIBS libchiaking_crypto_boringssl libchiaking
@@ -243,6 +246,7 @@ libchiaking_gtest_domain(core/play/adapters/links
     LIBS libchiaking libchiaking_test_crypto)
 libchiaking_gtest_domain(core/play/adapters/media LIBS libchiaking
     OPTIONAL_SOURCES audio_decoder_tests.cpp microphone_encoder_tests.cpp opus_audio_decoder_tests.cpp
+        voice_encoder_tests.cpp
     OPTIONAL_LIBS libchiaking_media_opus PkgConfig::LIBCHIAKING_OPUS)
 libchiaking_gtest_domain(core/play/adapters/session LIBS libchiaking)
 libchiaking_gtest_domain(core/play/openssl LIBS libchiaking libchiaking_crypto_openssl
@@ -257,6 +261,13 @@ endif()
 if(TARGET libchiaking_dtls_openssl AND LIBCHIAKING_KAKUSAN)
     target_link_libraries(net_kakusan_real_socket_smoke PRIVATE libchiaking_dtls_openssl)
     target_compile_definitions(net_kakusan_real_socket_smoke PRIVATE WIRE_TEST_DTLS_OPENSSL=1)
+endif()
+if(TARGET platform_webrtc_gtests)
+    target_include_directories(platform_webrtc_gtests SYSTEM PRIVATE "${LIBCHIAKING_LIBDATACHANNEL_INCLUDE_DIR}")
+    target_compile_definitions(platform_webrtc_gtests PRIVATE RTC_ENABLE_MEDIA=1 RTC_ENABLE_WEBSOCKET=0 RTC_STATIC)
+    target_link_libraries(platform_webrtc_gtests PRIVATE
+        "${LIBCHIAKING_LIBDATACHANNEL_LIBRARY}" "${LIBCHIAKING_LIBJUICE_LIBRARY}"
+        "${LIBCHIAKING_LIBSRTP_LIBRARY}" "${LIBCHIAKING_USRSCTP_LIBRARY}" OpenSSL::SSL OpenSSL::Crypto)
 endif()
 if(TARGET platform_gateway_gtests)
     target_include_directories(platform_gateway_gtests SYSTEM PRIVATE "${LIBCHIAKING_MINIUPNPC_INCLUDE_DIR}")

@@ -25,7 +25,7 @@ namespace {
 namespace platform = libchiaking::platform;
 using libchiaking::users::AuthorisationRefusal;
 using libchiaking::users::SignInState;
-using Kind = CloudAuthorisation::Kind;
+using AuthKind = CloudAuthorisation::Kind;
 using Service = CloudAuthorisation::Service;
 
 static_assert(!std::is_copy_constructible_v<libchiaking::psn::auth::GkCodes>);
@@ -136,7 +136,7 @@ TEST_F(CloudDeviceCheck, RejectsAnyOtherStatusAndExpiresAllButAServerError) {
     const auto result = CloudAuthorisation::preflight(
         provider, *player.user, Service::legacy_cloud_stream);
     ASSERT_TRUE(CloudAuthorisation::refused_as(
-        result, Kind::rejected, static_cast<std::uint16_t>(status)))
+        result, AuthKind::rejected, static_cast<std::uint16_t>(status)))
         << status;
     EXPECT_TRUE(result.error().authorisation()->denied()) << status;
     EXPECT_EQ(result.error().expires_sign_in(), status != 500) << status;
@@ -152,7 +152,7 @@ TEST_F(CloudDeviceCheck,
   EXPECT_TRUE(CloudAuthorisation::refused_as(
       CloudAuthorisation::preflight(cancelled, *player.user,
                                     Service::legacy_cloud_stream),
-      Kind::cancelled));
+      AuthKind::cancelled));
   for (const auto error : {platform::HttpError::timed_out,
                            platform::HttpError::tls_trust_failed}) {
     PreflightProvider failed;
@@ -160,7 +160,7 @@ TEST_F(CloudDeviceCheck,
     EXPECT_TRUE(CloudAuthorisation::refused_as(
         CloudAuthorisation::preflight(failed, *player.user,
                                       Service::legacy_cloud_stream),
-        Kind::transport));
+        AuthKind::transport));
   }
   EXPECT_FALSE(player.user->is_expired());
 }
@@ -186,7 +186,7 @@ TEST_F(CloudDeviceCheck, RefusesAnUnknownServiceBeforeSending) {
   const auto invalid_service = CloudAuthorisation::preflight(
       provider, *player.user, static_cast<Service>(99));
   ASSERT_TRUE(
-      CloudAuthorisation::refused_as(invalid_service, Kind::invalid_request));
+      CloudAuthorisation::refused_as(invalid_service, AuthKind::invalid_request));
   EXPECT_FALSE(invalid_service.error().expires_sign_in());
   EXPECT_FALSE(player.user->is_expired());
   EXPECT_EQ(provider.calls, 0U);
@@ -204,17 +204,17 @@ TEST_F(CloudDeviceCheck, FollowsTheCallersStop) {
   provider.status = 401;
   checked = CloudAuthorisation::preflight(
       provider, *player.user, Service::legacy_cloud_stream, running);
-  EXPECT_TRUE(CloudAuthorisation::refused_as(checked, Kind::rejected, 401));
+  EXPECT_TRUE(CloudAuthorisation::refused_as(checked, AuthKind::rejected, 401));
   EXPECT_EQ(provider.calls, 2U);
   provider.error = platform::HttpError::backend_failure;
   checked = CloudAuthorisation::preflight(
       provider, *player.user, Service::legacy_cloud_stream, running);
-  EXPECT_TRUE(CloudAuthorisation::refused_as(checked, Kind::transport));
+  EXPECT_TRUE(CloudAuthorisation::refused_as(checked, AuthKind::transport));
   EXPECT_EQ(provider.calls, 3U);
   provider.error.reset();
   checked = CloudAuthorisation::preflight(
       provider, *player.user, Service::legacy_cloud_stream, stopped);
-  EXPECT_TRUE(CloudAuthorisation::refused_as(checked, Kind::cancelled));
+  EXPECT_TRUE(CloudAuthorisation::refused_as(checked, AuthKind::cancelled));
   EXPECT_EQ(provider.calls, 3U);
 }
 

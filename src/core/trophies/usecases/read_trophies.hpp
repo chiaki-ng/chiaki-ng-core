@@ -154,15 +154,18 @@ class ReadTrophies {
   ///     otherwise.
   [[nodiscard]] static auto turned_away(const users::PsUser& user)
       -> std::optional<users::Unanswered>;
-  /// @brief Builds the key that tells shared fetches apart.
+  /// @brief Builds the key that tells shared fetches apart, so a caller only
+  /// joins a fetch asked in the same language.
   ///
   /// @param kind The kind of question.
   /// @param account The account.
+  /// @param language The language the question is asked in; empty for none.
   /// @param about What the question is about, such as a set id; may be
   ///     empty.
   /// @return The key.
   static auto question(std::string_view kind, AccountId account,
-                       std::string_view about = {}) -> std::string;
+                       std::string_view language, std::string_view about = {})
+      -> std::string;
   /// @brief Names a batch of releases for a shared fetch's key.
   ///
   /// @param titles The releases.

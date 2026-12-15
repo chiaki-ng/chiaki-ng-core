@@ -318,8 +318,12 @@ auto TrophyRecords::played_leaf(const NpTitleId& title) -> std::string {
 }
 
 auto TrophyRecords::in_language(std::string_view kind) const -> std::string {
+  return in_language(kind, language_.current());
+}
+
+auto TrophyRecords::in_language(std::string_view kind,
+                                std::string_view language) -> std::string {
   std::string record{kind};
-  const std::string language = language_.current();
   if (!language.empty()) {
     record += '@';
     record += language;
@@ -351,11 +355,12 @@ auto TrophyRecords::read(AccountId account, std::string_view kind,
 
 template <class Body>
 void TrophyRecords::write(AccountId account, std::string_view kind,
-                          std::string_view leaf, const Body& body) {
+                          std::string_view leaf, const Body& body,
+                          std::string_view language) {
   const auto name = name_of(account, leaf);
   if (!name) return;
   const Wire::Envelope<Body> envelope{
-      .record = in_language(kind),
+      .record = in_language(kind, language),
       .schema = schema,
       .written_at_ms = timing::milliseconds_of(now()),
       .account = account.decimal(),
@@ -403,24 +408,30 @@ auto TrophyRecords::title_sets(AccountId account, const NpTitleId& title)
   return Kept<TitleSets>{std::move(*sets), kept->written_at};
 }
 
-void TrophyRecords::keep(AccountId account, const TrophySummary& summary) {
-  write(account, "summary", "summary", summary);
+void TrophyRecords::keep(AccountId account, const TrophySummary& summary,
+                         std::string_view language) {
+  write(account, "summary", "summary", summary, language);
 }
 
 void TrophyRecords::keep(AccountId account,
-                         const std::vector<TrophyTitle>& titles) {
+                         const std::vector<TrophyTitle>& titles,
+                         std::string_view language) {
   Wire::TitlesBody body;
   body.titles.reserve(titles.size());
   for (const auto& title : titles) body.titles.push_back(Wire::row_of(title));
-  write(account, "titles", "titles", body);
+  write(account, "titles", "titles", body, language);
 }
 
-void TrophyRecords::keep(AccountId account, const TitleTrophies& trophies) {
-  write(account, "title", title_leaf(trophies.title), Wire::body_of(trophies));
+void TrophyRecords::keep(AccountId account, const TitleTrophies& trophies,
+                         std::string_view language) {
+  write(account, "title", title_leaf(trophies.title), Wire::body_of(trophies),
+        language);
 }
 
-void TrophyRecords::keep(AccountId account, const TitleSets& sets) {
-  write(account, "played", played_leaf(sets.title), Wire::body_of(sets));
+void TrophyRecords::keep(AccountId account, const TitleSets& sets,
+                         std::string_view language) {
+  write(account, "played", played_leaf(sets.title), Wire::body_of(sets),
+        language);
 }
 
 void TrophyRecords::forget(AccountId account) {

@@ -69,6 +69,20 @@ TEST_F(TrophySummary, AsksForThePreferredLanguageAndReadsAgainOnAChange) {
   EXPECT_EQ(rig.requests_to(Rig::summary_url()), 3);
 }
 
+TEST_F(TrophySummary, KeepsNoAnswerUnderALanguageChosenWhileItWasAsked) {
+  Reply changing{200, std::string{Rig::summary_body}};
+  changing.during = [this] { rig.read().prefer_language("fr-FR"); };
+  rig.http.on("GET", Rig::summary_url(),
+              {changing, Reply{200, std::string{Rig::summary_body}}});
+  ASSERT_TRUE(rig.read().summary(*rig.user, {}));
+  EXPECT_EQ(rig.http.seen.back().header("Accept-Language"), "");
+  ASSERT_TRUE(rig.read().summary(*rig.user, {}));
+  EXPECT_EQ(rig.http.seen.back().header("Accept-Language"), "fr-FR");
+  EXPECT_EQ(rig.requests_to(Rig::summary_url()), 2);
+  ASSERT_TRUE(rig.read().summary(*rig.user, {}));
+  EXPECT_EQ(rig.requests_to(Rig::summary_url()), 2);
+}
+
 TEST_F(TrophySummary, ExpiresSixHoursAfterItWasKept) {
   rig.http.on("GET", Rig::summary_url(),
               {Reply{200, std::string{Rig::summary_body}},

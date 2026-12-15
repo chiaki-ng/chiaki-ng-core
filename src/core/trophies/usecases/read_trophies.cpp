@@ -42,9 +42,11 @@ auto ReadTrophies::turned_away(const users::PsUser& user)
 }
 
 auto ReadTrophies::question(std::string_view kind, AccountId account,
-                            std::string_view about) -> std::string {
-  if (about.empty()) return std::format("{}/{}", kind, account.value());
-  return std::format("{}/{}/{}", kind, account.value(), about);
+                            std::string_view language, std::string_view about)
+    -> std::string {
+  if (about.empty())
+    return std::format("{}/{}@{}", kind, account.value(), language);
+  return std::format("{}/{}/{}@{}", kind, account.value(), about, language);
 }
 
 auto ReadTrophies::joined(std::span<const NpTitleId> titles) -> std::string {
@@ -68,12 +70,13 @@ auto ReadTrophies::summary(users::PsUser& user, const Stop& stop)
   if (auto kept = records_.summary(account);
       kept && freshness_.fresh(kept->written_at, records_.now()))
     return std::move(kept->value);
-  return summaries_.answer(question("summary", account), stop, [&] {
+  const auto asked = language_.current();
+  return summaries_.answer(question("summary", account, asked), stop, [&] {
     auto waiter = waiters_();
     auto http = client(stop, *waiter);
-    const auto asked = language_.current();
     auto read = ps::TrophyRequests{http, user, pacer_, asked}.summary();
-    if (read && language_.current() == asked) records_.keep(account, *read);
+    if (read && language_.current() == asked)
+      records_.keep(account, *read, asked);
     return read;
   });
 }
@@ -85,12 +88,13 @@ auto ReadTrophies::titles(users::PsUser& user, const Stop& stop)
   if (auto kept = records_.titles(account);
       kept && freshness_.fresh(kept->written_at, records_.now()))
     return std::move(kept->value);
-  return titles_.answer(question("titles", account), stop, [&] {
+  const auto asked = language_.current();
+  return titles_.answer(question("titles", account, asked), stop, [&] {
     auto waiter = waiters_();
     auto http = client(stop, *waiter);
-    const auto asked = language_.current();
     auto read = ps::TrophyRequests{http, user, pacer_, asked}.titles();
-    if (read && language_.current() == asked) records_.keep(account, *read);
+    if (read && language_.current() == asked)
+      records_.keep(account, *read, asked);
     return read;
   });
 }
@@ -104,14 +108,15 @@ auto ReadTrophies::trophies(users::PsUser& user, const TrophyTitle& title,
       kept && freshness_.still_matches(kept->value, kept->written_at, title,
                                        records_.now()))
     return std::move(kept->value);
+  const auto asked = language_.current();
   return details_.answer(
-      question("title", account, title.id.text()), stop, [&] {
+      question("title", account, asked, title.id.text()), stop, [&] {
         auto waiter = waiters_();
         auto http = client(stop, *waiter);
-        const auto asked = language_.current();
         auto read =
             ps::TrophyRequests{http, user, pacer_, asked}.trophies_of(title);
-        if (read && language_.current() == asked) records_.keep(account, *read);
+        if (read && language_.current() == asked)
+          records_.keep(account, *read, asked);
         return read;
       });
 }
@@ -136,18 +141,20 @@ auto ReadTrophies::title_sets(users::PsUser& user,
   }
   constexpr auto per_request = ps::TrophyRequests::titles_per_request;
   const std::span pending{asked};
+  const auto language = language_.current();
   for (std::size_t from = 0; from < pending.size(); from += per_request) {
     const auto batch =
         pending.subspan(from, std::min(per_request, pending.size() - from));
-    auto read =
-        sets_.answer(question("sets", account, joined(batch)), stop, [&] {
+    auto read = sets_.answer(
+        question("sets", account, language, joined(batch)), stop, [&] {
           auto waiter = waiters_();
           auto http = client(stop, *waiter);
-          const auto asked = language_.current();
           auto found =
-              ps::TrophyRequests{http, user, pacer_, asked}.title_sets(batch);
-          if (found && language_.current() == asked)
-            for (const auto& sets : *found) records_.keep(account, sets);
+              ps::TrophyRequests{http, user, pacer_, language}.title_sets(
+                  batch);
+          if (found && language_.current() == language)
+            for (const auto& sets : *found)
+              records_.keep(account, sets, language);
           return found;
         });
     if (!read) return unexpected(read.error());
@@ -174,7 +181,7 @@ auto ReadTrophies::current(users::PsUser& user, const NpTitleId& title,
   const auto asked = language_.current();
   auto found = ps::TrophyRequests{http, user, pacer_, asked}.release(title);
   if (!found) return unexpected(found.error());
-  if (language_.current() == asked) records_.keep(account, found->sets);
+  if (language_.current() == asked) records_.keep(account, found->sets, asked);
   if (!found->title) return std::optional<CurrentTrophies>{};
   auto read = trophies(user, *found->title, stop);
   if (!read) return unexpected(read.error());

@@ -55,8 +55,8 @@ class TrophyRecords {
   /// @param store Where the records are kept. Must outlive this object.
   /// @param wall_clock Device time records are stamped with. Must outlive
   ///     this object.
-  /// @param language The language answers are asked for in, noted in each
-  ///     record's kind. Must outlive this object.
+  /// @param language The language records are read in; each write is labelled
+  ///     with the language passed to keep(). Must outlive this object.
   TrophyRecords(platform::RecordStore& store,
                 const platform::ClockProvider& wall_clock,
                 const PreferredLanguage& language) noexcept;
@@ -97,22 +97,34 @@ class TrophyRecords {
   ///
   /// @param account The account.
   /// @param summary The summary.
-  void keep(AccountId account, const TrophySummary& summary);
+  /// @param language The language it was asked in, noted with it; empty for
+  ///     none.
+  void keep(AccountId account, const TrophySummary& summary,
+            std::string_view language);
   /// @brief Keeps the trophy titles, stamped now.
   ///
   /// @param account The account.
   /// @param titles The titles.
-  void keep(AccountId account, const std::vector<TrophyTitle>& titles);
+  /// @param language The language it was asked in, noted with it; empty for
+  ///     none.
+  void keep(AccountId account, const std::vector<TrophyTitle>& titles,
+            std::string_view language);
   /// @brief Keeps one title's trophies, stamped now.
   ///
   /// @param account The account.
   /// @param trophies The trophies.
-  void keep(AccountId account, const TitleTrophies& trophies);
+  /// @param language The language it was asked in, noted with it; empty for
+  ///     none.
+  void keep(AccountId account, const TitleTrophies& trophies,
+            std::string_view language);
   /// @brief Keeps one console release's trophy sets, stamped now.
   ///
   /// @param account The account.
   /// @param sets The release and its sets.
-  void keep(AccountId account, const TitleSets& sets);
+  /// @param language The language it was asked in, noted with it; empty for
+  ///     none.
+  void keep(AccountId account, const TitleSets& sets,
+            std::string_view language);
   /// @brief Erases every record of the account.
   ///
   /// @param account The account.
@@ -144,6 +156,14 @@ class TrophyRecords {
   /// @param kind The kind.
   /// @return The kind, followed by `@` and the language when one is set.
   [[nodiscard]] auto in_language(std::string_view kind) const -> std::string;
+  /// @brief Notes a language in a record kind.
+  ///
+  /// @param kind The kind.
+  /// @param language The language; empty for none.
+  /// @return The kind, followed by `@` and the language when there is one.
+  [[nodiscard]] static auto in_language(std::string_view kind,
+                                        std::string_view language)
+      -> std::string;
   /// @brief Puts an id in lower case after a prefix, as record leaves are
   /// spelled.
   ///
@@ -169,15 +189,16 @@ class TrophyRecords {
   /// @param kind The kind.
   /// @param leaf The record's last segment.
   /// @param body The body.
+  /// @param language The language the body was asked in; empty for none.
   template <class Body>
   void write(AccountId account, std::string_view kind, std::string_view leaf,
-             const Body& body);
+             const Body& body, std::string_view language);
 
   /// @brief Where the records are kept.
   platform::RecordStore& store_;
   /// @brief Device time records are stamped with.
   const platform::ClockProvider& wall_clock_;
-  /// @brief The language answers are asked for in.
+  /// @brief The language records are read in.
   const PreferredLanguage& language_;
 };
 

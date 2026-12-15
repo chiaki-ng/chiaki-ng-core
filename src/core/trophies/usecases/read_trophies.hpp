@@ -139,7 +139,9 @@ class ReadTrophies {
   void forget(AccountId account);
   /// @brief Sets the language trophy text is asked for in, such as `pt-BR`.
   ///
-  /// Empty asks for nothing, so PSN answers in the account's own language.
+  /// Empty asks for nothing, so PSN answers in the account's own language. Each
+  /// fetch takes the language once and keeps its answer only while it is
+  /// unchanged, so no answer is kept under a language it was not asked in.
   ///
   /// @param language The language tag.
   void prefer_language(std::string_view language);

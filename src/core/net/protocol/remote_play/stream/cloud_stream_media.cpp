@@ -57,9 +57,15 @@ auto ConsoleAudioAssembler::consume(const takion::AvPacketValues& packet,
                                             : audio_fec_count_only_source_mask);
   if (temporal && count >= total)
     return unexpected(ConsoleAudioError::invalid_units);
+  if (count_only && packet.is_haptics && (count == 0 || count > total))
+    return unexpected(ConsoleAudioError::invalid_units);
+  // A haptics packet counts its copies of earlier frames: one new frame, then
+  // copies of the two before it. A count of every unit means no copies.
   const std::size_t source =
-      count_only ? (temporal ? total - count : count)
-                 : packet.units_in_frame_fec & audio_fec_nibble_mask;
+      !count_only        ? packet.units_in_frame_fec & audio_fec_nibble_mask
+      : packet.is_haptics ? (count < total ? total - count : total)
+      : temporal          ? total - count
+                          : count;
   const std::size_t fec =
       count_only ? total - std::min(source, total)
                  : (packet.units_in_frame_fec >> audio_fec_count_shift) &
@@ -73,8 +79,7 @@ auto ConsoleAudioAssembler::consume(const takion::AvPacketValues& packet,
   if (packet.frame_index > audio_startup_frame_limit) startup_ = false;
   std::vector<ConsoleAudioFrame> result;
   for (std::size_t position = 0; position < total; ++position) {
-    const auto index =
-        packet.is_haptics ? position : (position + source) % total;
+    const auto index = (position + source) % total;
     std::uint16_t frame;
     if (index < source) {
       frame = static_cast<std::uint16_t>(packet.frame_index + index);
@@ -395,6 +400,78 @@ CloudStreamMediaAssembly::CloudStreamMediaAssembly(AudioAssemblyPolicy policy,
                  ? AudioGenerationNumbering::per_frame
                  : AudioGenerationNumbering::per_unit) {}
 
+auto HapticLayout::reorder(std::uint16_t frame,
+                           std::span<const std::byte> bytes,
+                           std::uint64_t now_us) -> std::vector<std::byte> {
+  if (bytes.size() != frame_samples * 2) return {bytes.begin(), bytes.end()};
+  std::vector<std::byte> out;
+  if (holding_ && now_us - last_us_ > pause_us) holding_ = false;
+  last_us_ = now_us;
+  constexpr std::uint32_t frames_in_cycle = 65536;
+  const std::uint32_t start =
+      ((frame + frames_in_cycle - 1) % frames_in_cycle) * frame_samples;
+  for (std::size_t sample = 0; sample < frame_samples; ++sample) {
+    const std::uint32_t position = start + static_cast<std::uint32_t>(sample);
+    const std::uint32_t pair = position / period;
+    if (!holding_ || pair != pair_) {
+      if (holding_) emit(out);
+      held_.fill(std::byte{});
+      received_ = 0;
+      pair_ = pair;
+      holding_ = true;
+    }
+    const std::size_t slot = position % period;
+    held_[slot * 2] = bytes[sample * 2];
+    held_[slot * 2 + 1] = bytes[sample * 2 + 1];
+    ++received_;
+    if (slot == period - 1) {
+      emit(out);
+      holding_ = false;
+    }
+  }
+  return out;
+}
+
+void HapticLayout::emit(std::vector<std::byte>& out) const {
+  constexpr std::size_t side = period / 2;
+  // Some effects fill only a run's first sample; hold it for the whole run,
+  // when the whole pair arrived and the rest of the run is not just missing.
+  const auto lone = [this](std::size_t first) {
+    if (received_ != period) return false;
+    const auto set = [this](std::size_t slot) {
+      return held_[slot * 2] != std::byte{} || held_[slot * 2 + 1] != std::byte{};
+    };
+    if (!set(first)) return false;
+    for (std::size_t slot = first + 1; slot < first + side; ++slot)
+      if (set(slot)) return false;
+    return true;
+  };
+  const std::array<bool, 2> held{lone(0), lone(side)};
+  for (std::size_t index = 0; index < side; ++index) {
+    for (std::size_t channel = 0; channel < 2; ++channel) {
+      const std::size_t slot = channel * side + (held[channel] ? 0 : index);
+      out.push_back(held_[slot * 2]);
+      out.push_back(held_[slot * 2 + 1]);
+    }
+  }
+}
+
+void HapticLayout::reset() noexcept {
+  holding_ = false;
+  last_us_ = 0;
+}
+
+auto CloudStreamMediaAssembly::haptic_stereo(ConsoleAudioFrame frame,
+                                             std::uint8_t pad,
+                                             std::uint64_t now_us)
+    -> std::vector<std::byte> {
+  // The split layout is known only for counted console haptics.
+  if (!count_only_ || policy_ == AudioAssemblyPolicy::cloud_generation)
+    return std::move(frame.bytes);
+  return haptic_layouts_[pad % haptic_layouts_.size()].reorder(
+      frame.index, frame.bytes, now_us);
+}
+
 auto CloudStreamMediaAssembly::consume(takion::AvPacketValues packet,
                                        std::uint64_t now_us,
                                        std::uint32_t expected_video_blocks)
@@ -462,8 +539,10 @@ auto CloudStreamMediaAssembly::consume(takion::AvPacketValues packet,
       std::vector<AssembledMedia> events;
       for (auto& frame : frames.value()) {
         if (packet.is_haptics) {
-          events.emplace_back(
-              takion::client_event::Haptics{std::move(frame.bytes), pad});
+          auto stereo = haptic_stereo(std::move(frame), pad, now_us);
+          if (!stereo.empty())
+            events.emplace_back(
+                takion::client_event::Haptics{std::move(stereo), pad});
         } else {
           auto audio = encoded_audio(std::move(frame));
           audio.voice = voice;
@@ -501,10 +580,12 @@ auto CloudStreamMediaAssembly::consume(takion::AvPacketValues packet,
     std::vector<AssembledMedia> events;
     events.reserve(jittered.size());
     for (auto& frame : jittered) {
-      if (packet.is_haptics)
-        events.emplace_back(
-            takion::client_event::Haptics{std::move(frame.bytes), pad});
-      else
+      if (packet.is_haptics) {
+        auto stereo = haptic_stereo(std::move(frame), pad, now_us);
+        if (!stereo.empty())
+          events.emplace_back(
+              takion::client_event::Haptics{std::move(stereo), pad});
+      } else
         events.emplace_back(encoded_audio(std::move(frame)));
     }
     return events;
@@ -586,6 +667,7 @@ void CloudStreamMediaAssembly::reset() noexcept {
   console_audio_.reset();
   console_voice_.reset();
   console_haptics_.reset();
+  for (auto& layout : haptic_layouts_) layout.reset();
 }
 
 }  // namespace libchiaking::net::protocol::remote_play

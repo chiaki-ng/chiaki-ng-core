@@ -68,6 +68,55 @@ enum class ConsoleAudioError : std::uint8_t { invalid_packet, invalid_units };
 /// @var ConsoleAudioError::invalid_units
 /// @brief The unit counts and size do not add up to the data.
 
+/// @brief Puts console haptics into interleaved stereo frames.
+///
+/// The console's haptic stream is not interleaved: each 32 samples hold 16
+/// for the left actuator, then 16 for the right, counted from the first
+/// sample of frame 1 and running on across frames and pauses. A frame of 60
+/// samples ends partway through such a run, so the rest is held for the next
+/// frame; after a pause in arrivals the held part is dropped. A run whose
+/// only sample is its first holds that sample for the whole run, when the
+/// whole run pair arrived.
+class HapticLayout {
+ public:
+  /// @brief Samples, both actuators, in each run pair.
+  static constexpr std::size_t period = 32;
+  /// @brief Samples in a console haptics frame.
+  static constexpr std::size_t frame_samples = 60;
+  /// @brief Arrival gap, in microseconds, that ends a burst.
+  static constexpr std::uint64_t pause_us = 100'000;
+
+  /// @brief Reorders one frame.
+  ///
+  /// @param frame The frame index.
+  /// @param bytes The frame's 16-bit little-endian samples.
+  /// @param now_us When it arrived, in microseconds.
+  /// @return Interleaved stereo for every run pair the frame completes; may be
+  ///     empty. A frame of another size comes back unchanged.
+  auto reorder(std::uint16_t frame, std::span<const std::byte> bytes,
+               std::uint64_t now_us) -> std::vector<std::byte>;
+
+  /// @brief Forgets the held samples.
+  void reset() noexcept;
+
+ private:
+  /// @brief Appends the held run pair as interleaved stereo frames.
+  ///
+  /// @param out Where the frames go.
+  void emit(std::vector<std::byte>& out) const;
+
+  /// @brief The run pair being collected, in stream order.
+  std::array<std::byte, period * 2> held_{};
+  /// @brief Which run pair of the stream held_ is.
+  std::uint32_t pair_{};
+  /// @brief How many of held_'s samples arrived.
+  std::size_t received_{};
+  /// @brief Whether held_ has samples.
+  bool holding_{};
+  /// @brief When the last frame arrived, in microseconds.
+  std::uint64_t last_us_{};
+};
+
 /// @brief One audio (or haptics) frame leaving an assembler.
 struct ConsoleAudioFrame {
   /// @brief The frame index.
@@ -516,6 +565,14 @@ class CloudStreamMediaAssembly {
   /// @return True for console units.
   [[nodiscard]] auto uses_console_units(
       const takion::AvPacketValues& packet) const noexcept -> bool;
+  /// @brief Puts a haptics frame into stereo frames for its pad.
+  ///
+  /// @param frame The frame.
+  /// @param pad The pad it is for.
+  /// @param now_us When it arrived, in microseconds.
+  /// @return Stereo frames; may be empty.
+  auto haptic_stereo(ConsoleAudioFrame frame, std::uint8_t pad,
+                     std::uint64_t now_us) -> std::vector<std::byte>;
   /// @brief Drops the per-frame header of a console-by-mode audio frame.
   ///
   /// @param unit The frame.
@@ -571,6 +628,8 @@ class CloudStreamMediaAssembly {
   ConsoleAudioAssembler console_haptics_;
   /// @brief PS cloud haptics.
   CloudStreamAudioAssembler cloud_haptics_;
+  /// @brief Puts each pad's haptics into stereo frames.
+  std::array<HapticLayout, 4> haptic_layouts_;
   /// @brief Video.
   VideoAssembler video_;
   /// @brief Console-by-mode audio generations.

@@ -51,7 +51,8 @@ TEST_F(CloudStreamAudioLayout, ConsolePreservesLegacyAndModeZeroUnitLayouts) {
     packet.is_haptics = true;
     frames = assembly.consume(packet);
     ASSERT_TRUE(frames);
-    ASSERT_EQ(frames.value().size(), 2U);
+    // The copies of earlier frames play first, so none is lost.
+    ASSERT_EQ(frames.value().size(), 3U);
     EXPECT_TRUE(std::holds_alternative<takion::client_event::Haptics>(
         frames.value()[0]));
     const auto repeated = assembly.consume(packet);

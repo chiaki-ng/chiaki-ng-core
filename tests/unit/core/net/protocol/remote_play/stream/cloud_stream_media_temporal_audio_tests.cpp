@@ -121,11 +121,16 @@ TEST_F(TemporalAudio, DoesNotChangeHapticsOrOtherModeCounts) {
   EXPECT_EQ(source.unit_total, 3U);
   EXPECT_EQ(source.unit_redundant, 1U);
   remote_play::ConsoleAudioAssembler assembler;
+  // A haptics packet holds its new frame, then copies of the two before it.
   const auto frames = assembler.consume(packet, true);
   ASSERT_TRUE(frames);
-  ASSERT_EQ(frames.value().size(), 2U);
-  EXPECT_EQ(frames.value()[0].bytes, Rig::bytes({100}));
-  EXPECT_EQ(frames.value()[1].bytes, Rig::bytes({101}));
+  ASSERT_EQ(frames.value().size(), 3U);
+  EXPECT_EQ(frames.value()[0].index, 98U);
+  EXPECT_EQ(frames.value()[0].bytes, Rig::bytes({101}));
+  EXPECT_EQ(frames.value()[1].index, 99U);
+  EXPECT_EQ(frames.value()[1].bytes, Rig::bytes({99}));
+  EXPECT_EQ(frames.value()[2].index, 100U);
+  EXPECT_EQ(frames.value()[2].bytes, Rig::bytes({100}));
 }
 
 TEST_F(TemporalAudio, RejectsInvalidHistoryCounts) {

@@ -323,6 +323,8 @@ struct ScriptCounts {
   std::function<void()> on_close;
   bool fail_close{};
   std::atomic<bool> fail_live{};
+  // Delivers the data offer without waiting for the data route's STUN request.
+  std::atomic<bool> offer_data_first{};
   std::atomic<unsigned> live_failures{};
   std::vector<std::string_view> after_release;
   std::size_t after_release_index{};
@@ -381,7 +383,8 @@ class ScriptConnection final : public platform::WebSocketConnection {
                               script_[index_] == members_deleted_body)) {
       while (!stop.stop_requested() && !counts_->fail_live.load() &&
              (script_[index_] == data_offer_body
-                  ? (counts_->progress->stun_bindings.load() < 2 &&
+                  ? (!counts_->offer_data_first.load() &&
+                     counts_->progress->stun_bindings.load() < 2 &&
                      !counts_->progress->released.load())
                   : !counts_->progress->released.load()))
         test_support::LiveProviders::nap(std::chrono::milliseconds{1});

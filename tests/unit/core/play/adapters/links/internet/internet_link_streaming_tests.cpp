@@ -104,6 +104,14 @@ class InternetLinkStreaming : public internet_links::ScriptedInternetLinkTest {
     pump_at(15'000'100);
   }
 
+  void pump_until_the_data_route_opens() {
+    for (int index = 0; index < 5000 && rig_.sockets().creates < 2U; ++index) {
+      ASSERT_TRUE(link_->pump_once());
+      LiveProviders::nap(std::chrono::milliseconds{1});
+    }
+    EXPECT_EQ(rig_.sockets().creates, 2U);
+  }
+
   void defer_the_data_route() {
     auto& sockets = rig_.sockets();
     EXPECT_TRUE(link_->pump_once());
@@ -396,6 +404,36 @@ TEST_F(InternetLinkStreaming, AsksForAPinBeforeTheSessionId) {
   const std::array pin_digits{std::byte{1}, std::byte{2}, std::byte{3},
                               std::byte{4}};
   EXPECT_TRUE(link().submit_pin(pin_digits));
+  stream(scenario);
+}
+
+TEST_F(InternetLinkStreaming, OpensTheDataRouteOnceTheConsoleOffersIt) {
+  const Scenario scenario{};
+  ASSERT_NO_FATAL_FAILURE(start(scenario));
+  auto& sockets = rig().sockets();
+  sockets.first->pending_ = false;
+  const std::uint64_t started = rig().clock().now;
+  EXPECT_TRUE(link().pump_once());
+  EXPECT_EQ(sockets.creates, 1U);
+  rig().counts().offer_data_first = true;
+  ASSERT_NO_FATAL_FAILURE(pump_until_the_data_route_opens());
+  EXPECT_LT(rig().clock().now - started, 10'000'000U);
+  EXPECT_EQ(sockets.takion_init_sends, 0U);
+  sockets.first->pending_ = true;
+  EXPECT_TRUE(link().pump_once());
+  stream(scenario);
+}
+
+TEST_F(InternetLinkStreaming, HoldsTheDataRouteWhileThePinIsTyped) {
+  const Scenario scenario{.pin_before_session_id = true};
+  ASSERT_NO_FATAL_FAILURE(start(scenario));
+  EXPECT_TRUE(link().pump_once());
+  EXPECT_EQ(rig().heard().pin_prompts, (std::vector<bool>{false}));
+  pump_at(60'000'000);
+  EXPECT_EQ(rig().sockets().creates, 1U);
+  EXPECT_TRUE(link().submit_pin(pin("1234")));
+  rig().counts().offer_data_first = true;
+  ASSERT_NO_FATAL_FAILURE(pump_until_the_data_route_opens());
   stream(scenario);
 }
 

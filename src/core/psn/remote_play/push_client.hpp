@@ -111,6 +111,10 @@ class PushClient {
   ///
   /// @return Its first failure, or nothing without one or without a service.
   auto service_failure() const -> std::optional<PushError>;
+  /// @brief Tells whether the console offered the DATA route.
+  ///
+  /// @return As SignallingService::data_offered; `false` without a service.
+  auto data_offered() const -> bool;
   /// @brief Limits receive_notification() to one session's notifications.
   ///
   /// @param session_id The session; empty receives every session's.

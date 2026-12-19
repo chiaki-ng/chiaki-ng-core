@@ -204,5 +204,8 @@ void PushClient::stop_service() {
 auto PushClient::service_failure() const -> std::optional<PushError> {
   return service_ ? service_->failure() : std::nullopt;
 }
+auto PushClient::data_offered() const -> bool {
+  return service_ && service_->data_offered();
+}
 
 }  // namespace libchiaking::psn::remote_play

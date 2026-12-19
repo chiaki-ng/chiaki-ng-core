@@ -17,7 +17,8 @@ inline constexpr std::uint64_t handshake_stage_timeout_us = 5'000'000;
 inline constexpr std::uint64_t takion_negotiation_timeout_us = 1'000'000;
 /// @brief How long a start waits on the control channel before going on
 /// without it, in microseconds (10 s): at home for the session id before one
-/// is synthesised, over PSN before the data route is opened.
+/// is synthesised, over PSN for the session id or the console's data offer
+/// before the data route is opened anyway.
 inline constexpr std::uint64_t ctrl_start_wait_us = 10'000'000;
 /// @brief How often a congestion report is sent unless the stream info names
 /// another interval, in microseconds (200 ms).

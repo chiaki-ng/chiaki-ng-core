@@ -110,24 +110,6 @@ TEST_F(RemoteCtrlInbox, FoldsPinRequestsAfterTheSessionIdIntoAnOpenPrompt) {
   EXPECT_FALSE(pin_inbox_.take_effect());
 }
 
-TEST_F(RemoteCtrlInbox, DoesNotPromptForPinRequestsAfterTheCtrlWait) {
-  ASSERT_TRUE(pin_inbox_.start());
-  EXPECT_TRUE(pin_inbox_.accept(step(remote_play::CtrlLoginPinRequest{}, 9)));
-  pin_inbox_.close_pin_window();
-  EXPECT_TRUE(pin_inbox_.accept(step(remote_play::CtrlLoginPinRequest{}, 9)));
-  EXPECT_TRUE(pin_inbox_.accept(step(remote_play::CtrlHeartbeatRequest{}, 9)));
-  EXPECT_TRUE(holds<lifecycle::SendHeartbeatReply>(pin_inbox_.take_effect()));
-  EXPECT_FALSE(pin_inbox_.take_effect());
-}
-
-TEST_F(RemoteCtrlInbox, KeepsAnOpenPromptWhenTheCtrlWaitEnds) {
-  ASSERT_TRUE(pin_inbox_.start());
-  EXPECT_TRUE(pin_inbox_.accept(step(remote_play::CtrlLoginPinRequest{}, 9)));
-  pin_inbox_.set_pin_prompt_open(true);
-  pin_inbox_.close_pin_window();
-  EXPECT_TRUE(holds<lifecycle::RequestPin>(pin_inbox_.take_effect()));
-}
-
 TEST_F(RemoteCtrlInbox, WaitsForTheSessionIdOnceStarted) {
   EXPECT_EQ(inbox_.state(), State::idle);
   EXPECT_TRUE(inbox_.start());

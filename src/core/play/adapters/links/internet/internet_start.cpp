@@ -869,6 +869,10 @@ auto InternetStart::signalling_failure() const
   return push_client_.service_failure();
 }
 
+auto InternetStart::data_route_is_offered() const -> bool {
+  return push_client_.data_offered();
+}
+
 auto InternetStart::is_open() const noexcept -> bool {
   return account_.has_value();
 }

@@ -233,20 +233,6 @@ void Inbox::coalesce_pin_requests() {
 
 void Inbox::set_pin_prompt_open(bool open) noexcept { pin_prompt_open_ = open; }
 
-void Inbox::close_pin_window() {
-  pin_window_closed_ = true;
-  drain_effects();
-  if (!pin_prompt_open_)
-    std::erase_if(
-        effects_,
-        [](const net::protocol::remote_play::ctrl_lifecycle_detail::Effect&
-               effect) {
-          return std::holds_alternative<
-              net::protocol::remote_play::ctrl_lifecycle_detail::RequestPin>(
-              effect);
-        });
-}
-
 void Inbox::promote_heartbeat_replies() {
   std::stable_partition(
       effects_.begin(), effects_.end(),
@@ -278,8 +264,7 @@ void Inbox::drain_effects() {
                                    ctrl_lifecycle_detail::RepeatPostIdFeatures>(
                        &effect)) {
       if (repeat->attempt_id == attempt_id_) ++post_id_repeats_;
-    } else if ((session_id_ || ticket_taken_ || pin_window_closed_) &&
-               !pin_prompt_open_ &&
+    } else if ((session_id_ || ticket_taken_) && !pin_prompt_open_ &&
                std::holds_alternative<net::protocol::remote_play::
                                           ctrl_lifecycle_detail::RequestPin>(
                    effect)) {

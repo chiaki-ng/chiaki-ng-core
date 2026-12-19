@@ -231,11 +231,11 @@ class InternetLink final : public Link,
    public:
     explicit CtrlChannel(InternetLink& link)
         : transport_{*link.ctrl_->connected.transport},
-          reliable_{transport_, link.ctrl_->session->send_buffer(), link.clock_,
-                    link.platform_.supplies(
-                        platform::PlatformCapability::diagnostics)
-                        ? &link.platform_.diagnostics()
-                        : nullptr} {}
+          reliable_{
+              transport_, link.ctrl_->session->send_buffer(), link.clock_,
+              link.platform_.supplies(platform::PlatformCapability::diagnostics)
+                  ? &link.platform_.diagnostics()
+                  : nullptr} {}
 
     auto reliable() noexcept -> net::transport::rudp::ReliableChannel& {
       return reliable_;
@@ -588,6 +588,9 @@ class InternetLink final : public Link,
 
   [[nodiscard]] auto prompt_for_pin(
       net::transport::rudp::HandshakeChannel& channel) -> Result {
+    log(platform::LogSeverity::info,
+        std::format("remote ctrl: login PIN requested; data route {}",
+                    pending_data_route_ ? "open" : "not open yet"));
     stream_.emit(rp::event::PinRequired{pin_.prompt()});
     if (!queued_pin_ ||
         stream_.state() != rp::StreamState::establishing_route ||
@@ -820,7 +823,9 @@ class InternetLink final : public Link,
     if (stream_.has_media() || pin_.asked()) return {};
     if (!pending_data_route_) {
       if (internet_.data_route_is_planned()) return finish_data_route();
-      if (!ready_ticket_ && !waited_for_ctrl(rp::ctrl_start_wait_us)) return {};
+      if (!ready_ticket_ && !internet_.data_route_is_offered() &&
+          !waited_for_ctrl(rp::ctrl_start_wait_us))
+        return {};
       return start_data_route();
     }
     if (!ready_ticket_) {
@@ -852,7 +857,6 @@ class InternetLink final : public Link,
   }
 
   [[nodiscard]] auto start_data_route() -> Result {
-    if (ctrl_ && ctrl_->session) ctrl_->session->inbox().close_pin_window();
     if (!internet_.data_route_is_next())
       return fail(rp::StreamError::invalid_state,
                   rp::StreamFailure::route_establishment_failed);

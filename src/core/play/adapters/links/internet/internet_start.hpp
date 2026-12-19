@@ -898,6 +898,10 @@ class InternetStart {
   ///
   /// @return The failure; empty while it runs.
   auto signalling_failure() const -> std::optional<psn::remote_play::PushError>;
+  /// @brief Tells whether the console offered the data route.
+  ///
+  /// @return As psn::remote_play::PushClient::data_offered.
+  auto data_route_is_offered() const -> bool;
   /// @brief Reports whether the PSN session is open.
   ///
   /// @return `true` once opened, until left.

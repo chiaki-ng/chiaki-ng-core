@@ -191,10 +191,6 @@ class Inbox {
   /// @param open Whether it shows.
   void set_pin_prompt_open(bool open) noexcept;
 
-  /// @brief Closes the PIN window, dropping queued PIN requests unless the
-  /// prompt shows.
-  void close_pin_window();
-
   /// @brief Moves queued heartbeat replies ahead of the other effects,
   /// keeping their order.
   void promote_heartbeat_replies();
@@ -243,8 +239,6 @@ class Inbox {
   bool ticket_taken_{};
   /// @brief Whether the PIN prompt shows.
   bool pin_prompt_open_{};
-  /// @brief Whether the PIN window closed.
-  bool pin_window_closed_{};
 };
 
 /// @brief Why receiving on the control channel failed.

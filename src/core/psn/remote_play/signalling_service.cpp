@@ -358,6 +358,11 @@ auto SignallingService::failure() const -> std::optional<PushError> {
   return failure_;
 }
 
+auto SignallingService::data_offered() const -> bool {
+  platform::Lock lock{mutex_};
+  return data_offered_;
+}
+
 void SignallingService::fail(PushError error) {
   platform::Lock lock{mutex_};
   if (!failure_) failure_ = std::move(error);
@@ -370,7 +375,8 @@ void SignallingService::log(std::string_view message) const {
 
 class SignallingService::ReceiveStop final : public platform::StopState {
  public:
-  ReceiveStop(platform::StopToken receiver, std::shared_ptr<SignallingService::StopState> state)
+  ReceiveStop(platform::StopToken receiver,
+              std::shared_ptr<SignallingService::StopState> state)
       : receiver_(std::move(receiver)), state_(std::move(state)) {}
   bool stop_requested() const noexcept override {
     return receiver_.stop_requested() || state_->ending();
@@ -487,6 +493,7 @@ class SignallingService::Worker {
     platform::Lock lock{service_.mutex_};
     const auto dropped =
         service_.inbox_.push_front(std::exchange(early_offers_, {}));
+    service_.data_offered_ = true;
     early_offer_bytes_ = 0;
     for (std::size_t count = 0; count < dropped; ++count)
       service_.log(
@@ -558,6 +565,10 @@ class SignallingService::Worker {
     }
     if (decision_.disposition == Disposition::acknowledge)
       return acknowledge(message, notification);
+    if (message.req_id != *control_offer_req_id_) {
+      platform::Lock lock{service_.mutex_};
+      service_.data_offered_ = true;
+    }
     return std::nullopt;
   }
 

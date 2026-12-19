@@ -33,6 +33,7 @@ TEST_F(SignallingDelivery, KeepsEveryResultBeyondTheInboxLimitInOrder) {
 TEST_F(SignallingDelivery, HoldsAnEarlyDataOfferForTheDataPhase) {
   rig.connection.push(Bodies::route_offer);
   EXPECT_TRUE(rig.push.receive_notification(rig.connection, {}));
+  EXPECT_FALSE(rig.push.data_offered());
   rig.connection.push(Bodies::route_accept);
   EXPECT_TRUE(rig.push.receive_notification(rig.connection, {}));
   rig.connection.push(Bodies::route_offer);
@@ -42,6 +43,7 @@ TEST_F(SignallingDelivery, HoldsAnEarlyDataOfferForTheDataPhase) {
   EXPECT_EQ(rig.http.calls, 0U);
   rig.push.service_phase(7, PsnServicePhase::data);
   EXPECT_TRUE(rig.received_with(Bodies::data_offer_id, TimedStop::token()));
+  EXPECT_TRUE(rig.push.data_offered());
   EXPECT_FALSE(rig.push.service_failure());
 }
 
@@ -95,8 +97,10 @@ TEST_F(SignallingDelivery, HoldsADataOfferThatBeatsTheControlAccept) {
   ASSERT_TRUE(RealTime::eventually([&] { return rig.http.calls == 1; }));
   EXPECT_TRUE(rig.received_with("RESULT"));
   EXPECT_TRUE(rig.received_with("ACCEPT"));
+  EXPECT_FALSE(rig.push.data_offered());
   rig.push.service_phase(7, PsnServicePhase::data);
   EXPECT_TRUE(rig.received_with(Bodies::data_offer_id, TimedStop::token()));
+  EXPECT_TRUE(rig.push.data_offered());
   rig.connection.push(Bodies::data_offer);
   ASSERT_TRUE(RealTime::eventually([&] { return rig.http.calls == 2; }));
   EXPECT_FALSE(rig.push.service_failure());
@@ -110,8 +114,12 @@ TEST_F(SignallingDelivery, DoesNotTakeARepeatedControlOfferForTheDataOffer) {
   EXPECT_TRUE(rig.received_with("ACCEPT", bounded));
   rig.push.service_phase(7, PsnServicePhase::data);
   rig.connection.push(Bodies::route_offer);
+  ASSERT_TRUE(RealTime::eventually([&] { return rig.connection.drained(); }));
+  RealTime::settle();
+  EXPECT_FALSE(rig.push.data_offered());
   rig.connection.push(Bodies::data_offer);
   EXPECT_TRUE(rig.received_with(Bodies::data_offer_id, bounded));
+  EXPECT_TRUE(rig.push.data_offered());
   EXPECT_FALSE(rig.push.service_failure());
 }
 

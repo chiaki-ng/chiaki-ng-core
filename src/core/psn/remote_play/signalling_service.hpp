@@ -470,6 +470,11 @@ class SignallingService {
   ///
   /// @return Its first failure, or nothing.
   auto failure() const -> std::optional<PushError>;
+  /// @brief Tells whether the console offered the DATA route.
+  ///
+  /// @return `true` once an OFFER other than the CTRL route's was delivered,
+  /// even if it came before the data phase.
+  auto data_offered() const -> bool;
   /// @brief Takes the oldest delivered notification of an accepted type.
   ///
   /// Blocks until one is delivered, the worker fails, or `stop` or the
@@ -577,7 +582,8 @@ class SignallingService {
   std::shared_ptr<StopState> stop_;
   /// @brief The worker thread, while running.
   std::unique_ptr<platform::native::Thread> thread_;
-  /// @brief Guards the inbox, the failure and the console id.
+  /// @brief Guards the inbox, the failure, the console id and whether the
+  /// DATA OFFER was delivered.
   mutable platform::Mutex mutex_;
   /// @brief Signalled when the inbox or the failure changes, or the service
   /// ends.
@@ -586,6 +592,8 @@ class SignallingService {
   NotificationInbox inbox_{max_inbox_notifications, max_inbox_bytes};
   /// @brief The service's first failure.
   std::optional<PushError> failure_;
+  /// @brief Whether the DATA OFFER was delivered; guarded by mutex_.
+  bool data_offered_{};
 };
 
 }  // namespace libchiaking::psn::remote_play

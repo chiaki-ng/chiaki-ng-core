@@ -34,10 +34,13 @@ auto PushClient::connect(const psn::auth::BearerToken& bearer_token,
   if (stop.stop_requested())
     return unexpected(PushError{PushErrorKind::cancelled});
 
+  feed_.note(std::format("PSN push: connecting to {}", push_fqdn));
   auto connection = websocket_.connect(channel.value().request(), stop);
   if (!connection) {
     if (connection.error() == platform::WebSocketError::cancelled)
       return unexpected(PushError{PushErrorKind::cancelled});
+    feed_.note(std::format("PSN push: connecting to {} failed: {}",
+                           push_fqdn, connection.error().detail()));
     return unexpected(
         PushError{PushErrorKind::websocket_failure, connection.error()});
   }

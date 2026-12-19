@@ -75,7 +75,7 @@ class ActiveWebSocketConnection final : public WebSocketConnection {
   [[nodiscard]] static auto connect_failure(WebSocketError reason, CURL* curl,
                                             CURLcode code,
                                             std::string_view error_text,
-                                            bool aia_retried)
+                                            std::size_t aia_bytes)
       -> WebSocketFailure {
     long status = 0;
     if (curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status) != CURLE_OK ||
@@ -84,7 +84,9 @@ class ActiveWebSocketConnection final : public WebSocketConnection {
     auto detail = std::format("curl {} {}", static_cast<int>(code),
                               curl_easy_strerror(code));
     if (!error_text.empty()) detail += std::format(": {}", error_text);
-    if (aia_retried) detail += " (after an aia retry)";
+    if (aia_bytes != 0)
+      detail += std::format(
+          " (on a retry with {} bytes of aia intermediates)", aia_bytes);
     return WebSocketFailure{reason, static_cast<std::uint16_t>(status),
                             std::move(detail)};
   }
@@ -265,6 +267,11 @@ class ActiveWebSocketConnection final : public WebSocketConnection {
           std::as_bytes(std::span{pem.data(), pem.size()}));
     }
     return std::nullopt;
+  }
+
+  [[nodiscard]] static bool aia_known(const AiaCacheSlot& cache) {
+    const Lock lock{cache.guard};
+    return !cache.intermediates.empty();
   }
 
   [[nodiscard]] static auto aia_bundle(const AiaCacheSlot& cache,
@@ -761,27 +768,22 @@ auto ActiveWebSocketConnection::connect(ThreadingProvider& threading,
                      std::string{error_buffer.data()}};
     };
 
-    bool aia_retried = false;
-#if LIBCHIAKING_CURL_AIA
-    const bool aia_usable = aia_source && aia_source->available();
-    auto bundle = aia_usable ? aia_bundle(aia, *aia_source) : std::nullopt;
-    auto attempted = attempt(bundle ? &*bundle : nullptr);
-#else
+    std::size_t aia_bytes = 0;
     auto attempted = attempt(nullptr);
-#endif
     if (!attempted) return unexpected(attempted.error());
 #if LIBCHIAKING_CURL_AIA
+    const bool aia_usable = aia_source && aia_source->available();
     if (attempted.value().result != CURLE_OK && aia_usable &&
         !stop_token.stop_requested() &&
         certificate_failure(attempted.value().curl.get(),
                             attempted.value().result) &&
-        aia_recover(aia, request.url.view(), aia_source->trust(),
-                    stop_token)) {
-      bundle = aia_bundle(aia, *aia_source);
+        (aia_known(aia) || aia_recover(aia, request.url.view(),
+                                       aia_source->trust(), stop_token))) {
+      const auto bundle = aia_bundle(aia, *aia_source);
       if (bundle) {
         attempted = attempt(&*bundle);
         if (!attempted) return unexpected(attempted.error());
-        aia_retried = true;
+        aia_bytes = bundle->size();
       }
     }
 #endif
@@ -797,7 +799,7 @@ auto ActiveWebSocketConnection::connect(ThreadingProvider& threading,
                               : map_curl_error(result);
       return unexpected(connect_failure(reason, curl.get(), result,
                                         attempted.value().error_text,
-                                        aia_retried));
+                                        aia_bytes));
     }
 
     auto connection = CurlWebSocketConnection::create(

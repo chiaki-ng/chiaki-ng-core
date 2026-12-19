@@ -1,3 +1,4 @@
+#include "src/core/play/adapters/links/internet/psn_failure.hpp"
 #include "src/core/play/adapters/links/link_evidence.hpp"
 #include "src/core/play/adapters/links/session_diagnostics.hpp"
 #include "tests/support/enum_printing.hpp"
@@ -5,7 +6,10 @@
 
 #include <gtest/gtest.h>
 
+#include <libchiaking/platform/runtime/clock_provider.hpp>
+
 #include <string>
+#include <vector>
 
 namespace play_test {
 namespace {
@@ -264,6 +268,45 @@ TEST_F(SessionOutcome, TracesAConsoleRefusalAsEightHexDigits) {
                                                     console_quit())
                 .find(" reason=0x0000001f "),
             std::string::npos);
+}
+
+class RecordedLines final : public libchiaking::platform::DiagnosticsProvider {
+ public:
+  void write(libchiaking::platform::LogRecord record) noexcept override {
+    lines_.emplace_back(record.message);
+  }
+
+  auto contains(std::string_view text) const -> bool {
+    for (const auto& line : lines_)
+      if (line.find(text) != std::string::npos) return true;
+    return false;
+  }
+
+ private:
+  std::vector<std::string> lines_;
+};
+
+TEST(SessionFailureLine, CarriesThePushBackendDetail) {
+  namespace psn = libchiaking::psn::remote_play;
+  namespace platform = libchiaking::platform;
+  RecordedLines lines;
+  platform::SteadyClock clock;
+  const play::SessionDiagnostics trace{
+      &lines, clock, libchiaking::diagnostics::Component::remote};
+  trace.failure(play::LinkFailure{
+      remote_play::FailureStage::psn_open, StreamError::route_failed,
+      play::PsnFailure{psn::StartError{psn::StartError::PushOpenFailed{
+          psn::PushOpenError::ConnectFailed{psn::PushError{
+              psn::PushErrorKind::websocket_failure,
+              platform::WebSocketFailure{
+                  platform::WebSocketError::tls_trust_failed, 0,
+                  "curl 35 SSL connect error: libnx: sslCreateContext "
+                  "failed: 0x1234"}}}}}}});
+  EXPECT_TRUE(lines.contains(
+      "backend=\"curl 35 SSL connect error: libnx: sslCreateContext failed: "
+      "0x1234\""));
+  EXPECT_TRUE(lines.contains(
+      "detail=\"the TLS connection to the PSN notification server failed\""));
 }
 
 }  // namespace

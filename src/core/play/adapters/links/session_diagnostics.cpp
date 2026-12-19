@@ -63,13 +63,13 @@ void SessionDiagnostics::failure(const LinkFailure& failure,
         std::format(
             "{} operation={} outcome={} stage={} result={} HTTP={} "
             "reason=0x{:08x} "
-            "received={} sent={} detail=\"{}\"",
+            "received={} sent={} detail=\"{}\" backend=\"{}\"",
             diagnostics::name(component()), cleanup ? "cleanup" : "session",
             cancelled ? "cancelled" : "failed",
             diagnostics::name(LinkStages::operation(failure.stage())),
             magic_enum::enum_name(failure.result()), failure.http_status(),
             failure.console_reason(), failure.received_bytes(),
-            failure.sent_bytes(), failure.describe()));
+            failure.sent_bytes(), failure.describe(), failure.message()));
   } catch (...) {
   }
 }

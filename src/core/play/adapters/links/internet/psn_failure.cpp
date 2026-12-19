@@ -83,8 +83,7 @@ auto PsnFailure::describe(const psn::remote_play::PushError& error) noexcept
           return "the PSN notification WebSocket exceeded its message or "
                  "queue limit";
         case platform::WebSocketError::tls_trust_failed:
-          return "the PSN notification server certificate could not be "
-                 "verified";
+          return "the TLS connection to the PSN notification server failed";
         case platform::WebSocketError::proxy_failed:
           return "the PSN notification connection could not use the proxy";
         case platform::WebSocketError::invalid_url:

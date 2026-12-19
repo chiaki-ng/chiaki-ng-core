@@ -6,13 +6,16 @@
 #include <miniupnpc/miniupnpc.h>
 #include <miniupnpc/upnpcommands.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <deque>
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -22,6 +25,52 @@ class MiniProvider final : public GatewayProvider {
   static constexpr std::chrono::seconds close_timeout{3};
   static constexpr int discover_delay_ms = 2000;
   static constexpr int discover_ttl = 2;
+
+  using Devices = std::unique_ptr<UPNPDev, decltype(&freeUPNPDevlist)>;
+
+  // Searches for every type at once, so a network without a gateway costs one
+  // wait instead of one for each type.
+  static auto search(int& error) -> Devices {
+    static constexpr std::array<const char*, 5> types{
+        "urn:schemas-upnp-org:device:InternetGatewayDevice:1",
+        "urn:schemas-upnp-org:service:WANIPConnection:1",
+        "urn:schemas-upnp-org:service:WANPPPConnection:1", "upnp:rootdevice",
+        nullptr};
+    return {upnpDiscoverDevices(types.data(), discover_delay_ms, nullptr,
+                                nullptr, 0, 0, discover_ttl, &error, 1),
+            freeUPNPDevlist};
+  }
+
+  static auto rank(const UPNPDev& device) -> std::size_t {
+    static constexpr std::array<std::string_view, 3> gateways{
+        ":InternetGatewayDevice:", ":WANIPConnection:", ":WANPPPConnection:"};
+    const std::string_view type{device.st};
+    std::size_t place = 0;
+    while (place < gateways.size() && !type.contains(gateways[place])) ++place;
+    return place;
+  }
+
+  // Every device left in the list is contacted, so only those that answered
+  // the most specific search stay.
+  static auto closest(Devices found) -> Devices {
+    auto best = rank(*found);
+    for (const auto* device = found->pNext; device; device = device->pNext)
+      best = std::min(best, rank(*device));
+    Devices kept{nullptr, freeUPNPDevlist};
+    auto* last = static_cast<UPNPDev*>(nullptr);
+    while (found) {
+      auto* device = found.release();
+      found.reset(std::exchange(device->pNext, nullptr));
+      if (rank(*device) != best) {
+        freeUPNPDevlist(device);
+      } else if (last) {
+        last = last->pNext = device;
+      } else {
+        kept.reset(last = device);
+      }
+    }
+    return kept;
+  }
 
   class GatewayWorker {
    public:
@@ -243,22 +292,19 @@ class MiniProvider final : public GatewayProvider {
         [&threading = threading_]()
             -> Expected<std::shared_ptr<GatewayState>, GatewayError> {
           int error{};
-          auto* devices = upnpDiscover(discover_delay_ms, nullptr, nullptr, 0,
-                                       0, discover_ttl, &error);
+          auto devices = search(error);
           if (!devices) return unexpected(GatewayError::unavailable);
-          auto free_devices =
-              std::unique_ptr<UPNPDev, decltype(&freeUPNPDevlist)>(
-                  devices, freeUPNPDevlist);
           if (error != UPNPDISCOVER_SUCCESS)
             return unexpected(GatewayError::network);
+          devices = closest(std::move(devices));
           auto state = std::make_shared<GatewayState>(threading);
 #if MINIUPNPC_API_VERSION >= 18
           const auto valid = UPNP_GetValidIGD(
-              devices, &state->urls, &state->data, state->lan.data(),
+              devices.get(), &state->urls, &state->data, state->lan.data(),
               static_cast<int>(state->lan.size()), nullptr, 0);
 #else
           const auto valid = UPNP_GetValidIGD(
-              devices, &state->urls, &state->data, state->lan.data(),
+              devices.get(), &state->urls, &state->data, state->lan.data(),
               static_cast<int>(state->lan.size()));
 #endif
           if (valid != 1) return unexpected(GatewayError::unavailable);

@@ -787,6 +787,10 @@ class InternetStart {
   auto begin() -> bool;
   /// @brief Looks for a gateway that can map ports; blocks on discovery.
   ///
+  /// Runs before the PSN session is created. A slow search inside the session
+  /// can make it time out, and one running alongside the start has been
+  /// followed by broken streams.
+  ///
   /// @return `true` when the platform has a gateway provider, whether or not
   ///     one was found.
   auto find_gateway() -> bool;

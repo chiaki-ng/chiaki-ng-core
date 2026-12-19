@@ -14,7 +14,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace gateway_test {
 namespace {
@@ -35,6 +37,9 @@ class FakeUpnp {
       block_mapping_ = false;
       entered_ = false;
       freed_ = 0;
+      answers_ = {gateway_device};
+      contacted_.clear();
+      devices_ = 0;
     }
     changed_.notify_all();
     deleted_ = 0;
@@ -60,6 +65,18 @@ class FakeUpnp {
   }
 
   void answer_external_address_with(int result) { external_result_ = result; }
+
+  void answer_search_with(std::vector<const char*> types) {
+    pf::Lock lock{mutex_};
+    answers_ = std::move(types);
+  }
+
+  auto contacted() -> std::vector<std::string> {
+    pf::Lock lock{mutex_};
+    return contacted_;
+  }
+
+  auto devices_held() const -> int { return devices_.load(); }
 
   auto wait_entered() -> testing::AssertionResult {
     pf::Lock lock{mutex_};
@@ -87,8 +104,14 @@ class FakeUpnp {
 
   auto deleted() const -> unsigned { return deleted_.load(); }
 
-  auto discover(int delay, const char* iface, const char* ssdp, int port,
-                int ipv6, unsigned char ttl, int* error) -> UPNPDev* {
+  auto discover(const char* const types[], int delay, const char* iface,
+                const char* ssdp, int port, int ipv6, unsigned char ttl,
+                int* error, int all_types) -> UPNPDev* {
+    std::vector<std::string> searched;
+    for (; *types; ++types) searched.emplace_back(*types);
+    EXPECT_EQ(searched, (std::vector<std::string>{gateway_device, ip_service,
+                                                  ppp_service, root_device}));
+    EXPECT_EQ(all_types, 1);
     EXPECT_EQ(delay, 2000);
     EXPECT_EQ(iface, nullptr);
     EXPECT_EQ(ssdp, nullptr);
@@ -100,12 +123,31 @@ class FakeUpnp {
     changed_.notify_all();
     changed_.wait(lock, [this] { return !block_discovery_; });
     *error = UPNPDISCOVER_SUCCESS;
-    return static_cast<UPNPDev*>(std::calloc(1, sizeof(UPNPDev)));
+    UPNPDev* list = nullptr;
+    for (auto type = answers_.rbegin(); type != answers_.rend(); ++type) {
+      auto* device = static_cast<UPNPDev*>(std::calloc(1, sizeof(UPNPDev)));
+      device->st = const_cast<char*>(*type);
+      device->pNext = list;
+      list = device;
+      ++devices_;
+    }
+    return list;
   }
 
-  static void free_devices(UPNPDev* list) { std::free(list); }
+  void free_devices(UPNPDev* list) {
+    while (list) {
+      std::free(std::exchange(list, list->pNext));
+      --devices_;
+    }
+  }
 
-  static auto valid_igd(UPNPUrls* urls, IGDdatas* data, char* lan) -> int {
+  auto valid_igd(const UPNPDev* devices, UPNPUrls* urls, IGDdatas* data,
+                 char* lan) -> int {
+    {
+      pf::Lock lock{mutex_};
+      for (; devices; devices = devices->pNext)
+        contacted_.emplace_back(devices->st);
+    }
     urls->controlURL = nullptr;
     std::strcpy(data->first.servicetype, "test-service");
     std::strcpy(lan, "192.0.2.10");
@@ -152,6 +194,14 @@ class FakeUpnp {
     return 0;
   }
 
+  static constexpr const char* gateway_device =
+      "urn:schemas-upnp-org:device:InternetGatewayDevice:1";
+  static constexpr const char* ip_service =
+      "urn:schemas-upnp-org:service:WANIPConnection:1";
+  static constexpr const char* ppp_service =
+      "urn:schemas-upnp-org:service:WANPPPConnection:1";
+  static constexpr const char* root_device = "upnp:rootdevice";
+
  private:
   FakeUpnp() = default;
 
@@ -162,6 +212,9 @@ class FakeUpnp {
   bool block_mapping_{};
   bool entered_{};
   unsigned freed_{};
+  std::vector<const char*> answers_{gateway_device};
+  std::vector<std::string> contacted_;
+  std::atomic<int> devices_{};
   std::atomic<unsigned> deleted_{};
   std::atomic<int> external_result_{};
 };
@@ -220,6 +273,43 @@ TEST_F(MiniupnpcGateway, DiscoversTheLocalAddressAndMapsUdpPorts) {
     EXPECT_EQ(ctrl.value().address, pf::IpAddress::ipv4({203, 0, 113, 8}));
   }
   EXPECT_TRUE(upnp.wait_freed(1));
+}
+
+TEST_F(MiniupnpcGateway, ContactsOnlyGatewaysWhenOtherDevicesAnswer) {
+  using Types = std::vector<std::string>;
+  upnp.answer_search_with({FakeUpnp::root_device, FakeUpnp::ip_service,
+                           FakeUpnp::gateway_device, FakeUpnp::root_device,
+                           FakeUpnp::gateway_device});
+  EXPECT_TRUE(provider->discover({}));
+  EXPECT_EQ(upnp.contacted(),
+            (Types{FakeUpnp::gateway_device, FakeUpnp::gateway_device}));
+  EXPECT_EQ(upnp.devices_held(), 0);
+}
+
+TEST_F(MiniupnpcGateway, ContactsAGatewayThatAnswersOnlyForItsService) {
+  using Types = std::vector<std::string>;
+  upnp.answer_search_with(
+      {FakeUpnp::root_device, FakeUpnp::ppp_service, FakeUpnp::ip_service});
+  EXPECT_TRUE(provider->discover({}));
+  EXPECT_EQ(upnp.contacted(), (Types{FakeUpnp::ip_service}));
+  EXPECT_EQ(upnp.devices_held(), 0);
+}
+
+TEST_F(MiniupnpcGateway, ContactsEveryDeviceWhenNoneNamesAGateway) {
+  using Types = std::vector<std::string>;
+  upnp.answer_search_with({FakeUpnp::root_device, FakeUpnp::root_device});
+  EXPECT_TRUE(provider->discover({}));
+  EXPECT_EQ(upnp.contacted(),
+            (Types{FakeUpnp::root_device, FakeUpnp::root_device}));
+  EXPECT_EQ(upnp.devices_held(), 0);
+}
+
+TEST_F(MiniupnpcGateway, FindsNoGatewayWhenNothingAnswers) {
+  upnp.answer_search_with({});
+  const auto none = provider->discover({});
+  ASSERT_FALSE(none);
+  EXPECT_EQ(none.error(), pf::GatewayError::unavailable);
+  EXPECT_TRUE(upnp.contacted().empty());
 }
 
 TEST_F(MiniupnpcGateway, RemovesEachMappingOnceWhenClosedAndRefusesNewOnes) {
@@ -326,24 +416,27 @@ TEST_F(MiniupnpcGateway, WaitsForAnAbandonedDiscoveryWhenTheProviderGoes) {
 }  // namespace gateway_test
 
 extern "C" {
-UPNPDev* upnpDiscover(int delay, const char* iface, const char* ssdp, int port,
-                      int ipv6, unsigned char ttl, int* error) {
-  return gateway_test::FakeUpnp::instance().discover(delay, iface, ssdp, port,
-                                                     ipv6, ttl, error);
+UPNPDev* upnpDiscoverDevices(const char* const types[], int delay,
+                             const char* iface, const char* ssdp, int port,
+                             int ipv6, unsigned char ttl, int* error,
+                             int all_types) {
+  return gateway_test::FakeUpnp::instance().discover(
+      types, delay, iface, ssdp, port, ipv6, ttl, error, all_types);
 }
 
 void freeUPNPDevlist(UPNPDev* list) {
-  gateway_test::FakeUpnp::free_devices(list);
+  gateway_test::FakeUpnp::instance().free_devices(list);
 }
 
 #if MINIUPNPC_API_VERSION >= 18
-int UPNP_GetValidIGD(UPNPDev*, UPNPUrls* urls, IGDdatas* data, char* lan, int,
-                     char*, int)
+int UPNP_GetValidIGD(UPNPDev* devices, UPNPUrls* urls, IGDdatas* data,
+                     char* lan, int, char*, int)
 #else
-int UPNP_GetValidIGD(UPNPDev*, UPNPUrls* urls, IGDdatas* data, char* lan, int)
+int UPNP_GetValidIGD(UPNPDev* devices, UPNPUrls* urls, IGDdatas* data,
+                     char* lan, int)
 #endif
 {
-  return gateway_test::FakeUpnp::valid_igd(urls, data, lan);
+  return gateway_test::FakeUpnp::instance().valid_igd(devices, urls, data, lan);
 }
 
 void FreeUPNPUrls(UPNPUrls*) { gateway_test::FakeUpnp::instance().free_urls(); }

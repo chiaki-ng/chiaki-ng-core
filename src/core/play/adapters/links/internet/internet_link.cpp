@@ -73,7 +73,7 @@ class InternetLink final : public Link,
             {configuration_.enable_ipv6, configuration_.force_port_guessing,
              configuration_.port_guess_count,
              configuration_.nat_probe_socket_count,
-             configuration_.start_timeout_us},
+             configuration_.start_timeout_us, configuration_.port_mapping},
             configuration_.stop, stream_.trace(), pairings, this) {}
 
   ~InternetLink() override { static_cast<void>(release(false)); }

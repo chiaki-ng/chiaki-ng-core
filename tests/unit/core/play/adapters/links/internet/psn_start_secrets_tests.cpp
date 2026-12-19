@@ -1,12 +1,16 @@
+#include "libchiaking/platform/default_factory.hpp"
 #include "src/core/play/adapters/links/internet/internet_start.hpp"
+#include "src/core/utils/diagnostics/trace.hpp"
 #include "tests/support/enum_printing.hpp"
 #include "tests/support/random.hpp"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -15,6 +19,7 @@ namespace {
 
 namespace platform = libchiaking::platform;
 using libchiaking::play::InternetStart;
+using libchiaking::play::PortMapping;
 
 class PsnStartSecrets : public ::testing::Test {
  protected:
@@ -72,6 +77,63 @@ TEST_F(PsnStartSecrets, AcceptsAZeroSid) {
   auto zero_sid = InternetStart::generate_secrets(zero_random);
   ASSERT_TRUE(zero_sid);
   EXPECT_EQ(zero_sid.value().local_sid, 0);
+}
+
+class CountingGateway final : public platform::GatewayProvider {
+ public:
+  auto discover(const platform::StopToken&, std::chrono::milliseconds)
+      -> libchiaking::Expected<std::unique_ptr<platform::GatewaySession>,
+                               platform::GatewayError> override {
+    ++discoveries;
+    return libchiaking::unexpected(platform::GatewayError::unavailable);
+  }
+
+  unsigned discoveries{};
+};
+
+class InternetStartGateway : public ::testing::Test {
+ protected:
+  auto find_gateway(PortMapping mapping) -> bool {
+    InternetStart::Reach reach;
+    reach.port_mapping = mapping;
+    InternetStart start{
+        factory, libchiaking::psn::rest::ConsoleFamily::ps5, reach, {}, trace};
+    return start.find_gateway();
+  }
+
+  CountingGateway gateway;
+  platform::DefaultPlatformFactory factory{
+      platform::PlatformProviders{.gateway = &gateway}};
+  const libchiaking::diagnostics::Trace trace{
+      nullptr, factory.clock(),
+      libchiaking::diagnostics::Component::control_route};
+};
+
+TEST_F(InternetStartGateway, SkipsDiscoveryWhenPortMappingIsOff) {
+  EXPECT_FALSE(find_gateway(PortMapping::off));
+  EXPECT_EQ(gateway.discoveries, 0U);
+}
+
+TEST_F(InternetStartGateway, DiscoversTheGatewayWhenPortMappingIsOn) {
+  EXPECT_TRUE(find_gateway(PortMapping::gateway));
+  EXPECT_EQ(gateway.discoveries, 1U);
+}
+
+TEST_F(InternetStartGateway, DiscoversTheGatewayByDefault) {
+  InternetStart start{factory, libchiaking::psn::rest::ConsoleFamily::ps5,
+                      InternetStart::Reach{}, {}, trace};
+  EXPECT_TRUE(start.find_gateway());
+  EXPECT_EQ(gateway.discoveries, 1U);
+}
+
+TEST_F(InternetStartGateway, SkipsDiscoveryWithoutAGatewayProvider) {
+  platform::DefaultPlatformFactory bare;
+  InternetStart::Reach reach;
+  reach.port_mapping = PortMapping::gateway;
+  InternetStart start{
+      bare, libchiaking::psn::rest::ConsoleFamily::ps5, reach, {}, trace};
+  EXPECT_FALSE(start.find_gateway());
+  EXPECT_EQ(gateway.discoveries, 0U);
 }
 
 }  // namespace

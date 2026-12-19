@@ -8,6 +8,7 @@
 #include "libchiaking/detail/consoles/pairing.hpp"
 #include "libchiaking/detail/expected.hpp"
 #include "libchiaking/detail/internet_route.hpp"
+#include "libchiaking/detail/play/preferences.hpp"
 #include "libchiaking/detail/secret_array.hpp"
 #include "libchiaking/platform/factory.hpp"
 #include "libchiaking/platform/net/provider.hpp"
@@ -499,6 +500,9 @@ class InternetStart {
     /// @brief How long each wait may take, in microseconds.
     std::uint64_t wait_microseconds{
         net::nat::holepunch::default_remote_start_timeout_us};
+    /// @brief Whether the home router is searched for and asked to forward a
+    /// port.
+    PortMapping port_mapping{PortMapping::gateway};
   };
 
   /// @brief How leaving went.
@@ -789,10 +793,11 @@ class InternetStart {
   ///
   /// Runs before the PSN session is created. A slow search inside the session
   /// can make it time out, and one running alongside the start has been
-  /// followed by broken streams.
+  /// followed by broken streams. Nothing is searched for when
+  /// Reach::port_mapping is PortMapping::off.
   ///
-  /// @return `true` when the platform has a gateway provider, whether or not
-  ///     one was found.
+  /// @return `true` when port mapping is on and the platform has a gateway
+  ///     provider, whether or not one was found.
   auto find_gateway() -> bool;
   /// @brief Draws the start's random values.
   ///

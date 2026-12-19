@@ -10,13 +10,23 @@ namespace play_test {
 namespace {
 
 using libchiaking::play::InternetOptions;
+using libchiaking::play::PortMapping;
 
 TEST(InternetOptions, GuessesSeventyFivePortsWithinAMinuteByDefault) {
   const InternetOptions standard;
   EXPECT_FALSE(standard.forces_port_guessing());
   EXPECT_EQ(standard.port_guesses(), 75u);
   EXPECT_EQ(standard.start_timeout(), std::chrono::seconds{60});
+  EXPECT_EQ(standard.port_mapping(), PortMapping::gateway);
   EXPECT_EQ(*InternetOptions::create(false, 75), standard);
+}
+
+TEST(InternetOptions, LeavesTheRouterAloneWhenTheClientTurnsMappingOff) {
+  const auto unmapped = InternetOptions::create(
+      false, 75, InternetOptions::default_start_timeout, PortMapping::off);
+  ASSERT_TRUE(unmapped);
+  EXPECT_EQ(unmapped->port_mapping(), PortMapping::off);
+  EXPECT_NE(*unmapped, InternetOptions{});
 }
 
 TEST(InternetOptions, ClampsThePortGuesses) {

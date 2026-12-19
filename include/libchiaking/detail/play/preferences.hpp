@@ -558,6 +558,19 @@ class ControlsRequest {
   bool console_keyboard_{};
 };
 
+/// @brief Says whether an internet start asks the home router to forward a
+/// port for it.
+enum class PortMapping : std::uint8_t {
+  /// @brief The router is not searched for, and the start relies on STUN and
+  /// hole punching alone.
+  off,
+  /// @brief The router is searched for with UPnP and asked to forward the
+  /// start's port. The search can add several seconds on a network without a
+  /// UPnP router, and a forwarded address that is private or carrier-grade
+  /// NAT is not offered.
+  gateway
+};
+
 /// @brief Holds the options that only apply to remote play over the internet.
 ///
 /// They control how hard the client tries to open a direct path through the
@@ -574,8 +587,8 @@ class InternetOptions {
   /// otherwise.
   static constexpr std::chrono::seconds default_start_timeout{60};
 
-  /// @brief Uses default port guessing and
-  /// InternetOptions::default_start_timeout.
+  /// @brief Uses default port guessing, InternetOptions::default_start_timeout
+  /// and no port mapping.
   constexpr InternetOptions() noexcept = default;
 
   /// @brief Builds the options, clamping the guess count into its allowed
@@ -587,15 +600,18 @@ class InternetOptions {
   ///     InternetOptions::minimum_port_guesses to
   ///     InternetOptions::maximum_port_guesses are clamped, not refused.
   /// @param start_timeout Time the internet start is given.
+  /// @param port_mapping Whether the home router is asked to forward a port.
   /// @return The options, or `std::nullopt` when `start_timeout` is zero or
   ///     negative.
   [[nodiscard]] static constexpr auto create(
       bool force_port_guessing, std::size_t port_guesses,
-      std::chrono::seconds start_timeout = default_start_timeout) noexcept
+      std::chrono::seconds start_timeout = default_start_timeout,
+      PortMapping port_mapping = PortMapping::gateway) noexcept
       -> std::optional<InternetOptions> {
     if (start_timeout.count() <= 0) return std::nullopt;
     InternetOptions options;
     options.force_port_guessing_ = force_port_guessing;
+    options.port_mapping_ = port_mapping;
     options.port_guesses_ =
         port_guesses < minimum_port_guesses   ? minimum_port_guesses
         : port_guesses > maximum_port_guesses ? maximum_port_guesses
@@ -624,6 +640,12 @@ class InternetOptions {
   constexpr auto start_timeout() const noexcept -> std::chrono::seconds {
     return start_timeout_;
   }
+  /// @brief Returns whether the home router is asked to forward a port.
+  ///
+  /// @return PortMapping::gateway unless the client turned it off.
+  constexpr auto port_mapping() const noexcept -> PortMapping {
+    return port_mapping_;
+  }
 
   /// @brief Compares every option.
   friend constexpr auto operator==(const InternetOptions&,
@@ -634,6 +656,7 @@ class InternetOptions {
   bool force_port_guessing_{};
   std::size_t port_guesses_{default_port_guesses};
   std::chrono::seconds start_timeout_{default_start_timeout};
+  PortMapping port_mapping_{PortMapping::gateway};
 };
 
 /// @brief Holds the options that only apply to a session with a console on

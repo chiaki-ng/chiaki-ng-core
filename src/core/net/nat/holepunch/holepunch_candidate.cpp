@@ -1,6 +1,7 @@
 #include "src/core/net/nat/holepunch/holepunch_candidate.hpp"
 
 #include "libchiaking/platform/net/types.hpp"
+#include "src/core/net/nat/holepunch/gateway_address_policy.hpp"
 #include "src/core/net/nat/holepunch/limits.hpp"
 #include "src/core/net/ports.hpp"
 
@@ -283,7 +284,7 @@ auto CandidateGathering::gather(const GatherRequest& request,
         trace, diagnostics::Operation::gateway_map,
         [&] { return request.gateway->map_udp(port, stop); });
     if (stop.stop_requested()) return unexpected(GatherError::cancelled);
-    if (mapped) {
+    if (mapped && GatewayAddressPolicy::reachable(mapped.value().address)) {
       net::nat::stun::StunAllocationEstimate allocation{mapped.value(), 0,
                                                         false};
       auto candidates = assemble_offer(local.value(), allocation);
@@ -291,6 +292,8 @@ auto CandidateGathering::gather(const GatherRequest& request,
       return GatheredCandidates{local.value(), allocation,
                                 std::move(candidates.value())};
     }
+    if (mapped && trace)
+      trace->decision(diagnostics::Trace::Decision::private_gateway_address);
   }
   if (!local) return unexpected(GatherError::local);
 

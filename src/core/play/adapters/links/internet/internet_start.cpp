@@ -658,7 +658,8 @@ InternetStart::~InternetStart() {
 auto InternetStart::begin() -> bool { return routes_.begin(this_attempt); }
 
 auto InternetStart::find_gateway() -> bool {
-  if (platform_.supplies(platform::PlatformCapability::gateway_mapping)) {
+  if (reach_.port_mapping == PortMapping::gateway &&
+      platform_.supplies(platform::PlatformCapability::gateway_mapping)) {
     auto& provider = platform_.gateway();
     auto discovered =
         diagnostics::observe(&trace_, diagnostics::Operation::gateway_discover,

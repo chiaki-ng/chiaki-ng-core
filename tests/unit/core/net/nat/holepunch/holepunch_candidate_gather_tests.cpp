@@ -83,7 +83,7 @@ class GatherGateway final : public pf::GatewaySession {
       -> libchiaking::Expected<pf::SocketEndpoint, pf::GatewayError> override {
     ++maps;
     if (fail) return libchiaking::unexpected(pf::GatewayError::network);
-    return pf::SocketEndpoint{pf::IpAddress::ipv4({203, 0, 113, 20}), port};
+    return pf::SocketEndpoint{external, port};
   }
 
   auto close() -> libchiaking::Expected<void, pf::GatewayError> override {
@@ -92,6 +92,7 @@ class GatherGateway final : public pf::GatewaySession {
   }
 
   bool fail{};
+  pf::IpAddress external{pf::IpAddress::ipv4({203, 0, 113, 20})};
   unsigned maps{};
   unsigned closes{};
 };
@@ -239,6 +240,23 @@ TEST_F(HolepunchGather, FallsBackToStunWhenTheGatewayCannotMap) {
   ASSERT_FALSE(fallback.value().offer_candidates.empty());
   EXPECT_EQ(fallback.value().offer_candidates[0].addr, "203.0.113.7");
   EXPECT_EQ(fallback.value().local.addr, "192.0.2.10");
+  EXPECT_EQ(gateway.maps, 1U);
+  EXPECT_EQ(http.calls, 2U);
+}
+
+TEST_F(HolepunchGather, FallsBackToStunWhenTheGatewayReportsAPrivateAddress) {
+  interfaces.fail = true;
+  gateway.external = pf::IpAddress::ipv4({100, 72, 4, 9});
+  ASSERT_TRUE(answer_binding());
+  auto fallback =
+      gather(*client, stop, std::chrono::milliseconds{100}, &gateway);
+  ASSERT_TRUE(fallback);
+  ASSERT_FALSE(fallback.value().offer_candidates.empty());
+  EXPECT_EQ(fallback.value().offer_candidates[0].addr, "203.0.113.7");
+  EXPECT_EQ(fallback.value().local.addr, "192.0.2.10");
+  EXPECT_EQ(fallback.value().offer_candidates.back().type,
+            holepunch::CandidateType::local);
+  EXPECT_EQ(fallback.value().offer_candidates.back().addr, "192.0.2.10");
   EXPECT_EQ(gateway.maps, 1U);
   EXPECT_EQ(http.calls, 2U);
 }

@@ -406,7 +406,11 @@ class Trace {
     /// @brief The console's BANG carries a session key that does not match
     /// the synthesised session identifier sent in BIG, and is
     /// accepted anyway.
-    bang_session_key_mismatch
+    bang_session_key_mismatch,
+    /// @brief The gateway mapped the port but reported a private or
+    /// carrier-grade NAT address, so STUN discovers the public mapping
+    /// instead.
+    private_gateway_address
   };
 
   /// @brief Starts tracing for a component.
@@ -613,6 +617,9 @@ class Trace {
       case Decision::bang_session_key_mismatch:
         return "Accepting a BANG whose session key does not match the "
                "synthesized session identifier sent in BIG";
+      case Decision::private_gateway_address:
+        return "Discovering the public mapping through STUN because the "
+               "gateway reported a private or carrier-grade NAT address";
     }
     return "Unknown decision";
   }

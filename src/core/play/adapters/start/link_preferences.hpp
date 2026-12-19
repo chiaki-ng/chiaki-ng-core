@@ -32,6 +32,9 @@ class LinkPreferences {
     /// @brief How long an internet start may take before it gives up, in
     /// seconds; zero until resolved.
     std::chrono::seconds start_timeout{};
+    /// @brief Whether an internet start asks the home router to forward a
+    /// port.
+    PortMapping port_mapping{PortMapping::gateway};
   };
 
   /// @brief The resolved settings for a cloud link.

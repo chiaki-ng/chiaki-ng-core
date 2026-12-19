@@ -5,6 +5,7 @@
 
 #include "src/core/play/adapters/links/link.hpp"
 
+#include "libchiaking/detail/play/preferences.hpp"
 #include "libchiaking/detail/wire_sizes.hpp"
 #include "src/core/net/nat/holepunch/remote_defaults.hpp"
 #include "src/core/net/ports.hpp"
@@ -104,6 +105,8 @@ struct InternetLinkConfiguration {
   bool force_port_guessing{false};
   /// @brief How many NAT ports are guessed.
   std::size_t port_guess_count{net::nat::holepunch::default_port_guess_count};
+  /// @brief Whether the home router is asked to forward a port.
+  PortMapping port_mapping{PortMapping::gateway};
   /// @brief How many sockets probe the NAT.
   std::size_t nat_probe_socket_count{
       net::nat::holepunch::default_nat_probe_socket_count};

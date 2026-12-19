@@ -317,9 +317,10 @@ class CandidateGathering {
 
   /// @brief Gathers the offer for a socket.
   ///
-  /// With a gateway that maps the port, its mapping is used and STUN skipped.
-  /// Otherwise STUN discovery runs; with forced guessing a moved, steady
-  /// mapping is treated as random. When no STUN server answers, only the
+  /// With a gateway that maps the port to an address
+  /// GatewayAddressPolicy::reachable accepts, its mapping is used and STUN
+  /// skipped. Otherwise STUN discovery runs; with forced guessing a moved,
+  /// steady mapping is treated as random. When no STUN server answers, only the
   /// local address is offered, so the route can still open from the console's
   /// answers to our probes. Blocks for the gateway, list fetches, DNS and STUN
   /// queries.

@@ -77,6 +77,7 @@ auto LinkPreferences::on_console(const Preferences& preferences,
       PortGuessing{preferences.internet.forces_port_guessing(),
                    preferences.internet.port_guesses()};
   resolved.start_timeout = preferences.internet.start_timeout();
+  resolved.port_mapping = preferences.internet.port_mapping();
   return resolved;
 }
 

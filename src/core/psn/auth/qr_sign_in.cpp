@@ -366,8 +366,12 @@ auto QrSignIn::scope_of(std::string_view object) -> std::optional<std::string> {
     });
   });
   if (!plain) return std::nullopt;
-  return scopes.value() | std::views::join_with(' ') |
-         std::ranges::to<std::string>();
+  std::string joined;
+  for (const auto& scope : scopes.value()) {
+    if (!joined.empty()) joined.push_back(' ');
+    joined += scope;
+  }
+  return joined;
 }
 
 auto QrSignIn::ticket_of(const net::http::Response& response)

@@ -19,8 +19,8 @@ auto RttSampler::summarize(
   if (successful_samples.empty()) return unexpected(Error::no_rtt_samples);
 
   std::uint64_t sum{};
-  auto minimum = std::numeric_limits<std::int64_t>::max();
-  std::int64_t maximum{};
+  auto minimum = std::chrono::microseconds::max().count();
+  std::chrono::microseconds::rep maximum{};
   for (const auto sample : successful_samples) {
     if (sample.count() < 0) return unexpected(Error::invalid_configuration);
     const auto value = static_cast<std::uint64_t>(sample.count());

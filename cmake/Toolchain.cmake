@@ -37,7 +37,7 @@ function(libchiaking_enable_strict_warnings target)
             $<$<CXX_COMPILER_ID:GNU>:-Wno-maybe-uninitialized>
             -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow
             -Wnon-virtual-dtor -Werror)
-        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
             target_compile_options("${target}" PRIVATE -Wno-missing-field-initializers)
         endif()
     endif()

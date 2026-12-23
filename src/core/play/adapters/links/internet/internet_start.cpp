@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <format>
+#include <ranges>
 #include <utility>
 
 namespace libchiaking::play {
@@ -292,6 +293,8 @@ auto InternetStart::prepare_route(platform::PlatformFactory& platform,
   trace.record(diagnostics::Operation::nat_random,
                diagnostics::Outcome::observed,
                gathered.value().allocation.random_allocation ? 1 : 0);
+  trace_candidates(trace, diagnostics::Trace::Endpoint::offered_candidate,
+                   gathered.value().offer_candidates);
   SecretArray<net::holepunch_hashed_id_size> hashed_id;
   std::ranges::copy(secrets.local_hashed_id, hashed_id.begin());
   auto prepared =
@@ -331,6 +334,8 @@ auto InternetStart::meet_console(
             &trace);
       });
   if (!peer) return unexpected(RouteFailure{peer.error()});
+  trace_candidates(trace, diagnostics::Trace::Endpoint::console_candidate,
+                   peer.value().candidates);
   if (route.offer.allocation.random_allocation)
     net::nat::holepunch::BoundSockets::add_nat_sockets(
         route.sockets, network.sockets(), nat_socket_count, bounded_stop);
@@ -343,7 +348,7 @@ auto InternetStart::meet_console(
         return play::internet::holepunch::Offer::probe_peer(
             route.offer.request, peer.value(), std::move(route.sockets),
             network.dns(), *route.poller, clock, platform.random(),
-            bounded_stop);
+            bounded_stop, {}, &trace);
       });
   if (!selected) return unexpected(RouteFailure{selected.error()});
   trace.record(diagnostics::Operation::candidate_selected,
@@ -353,6 +358,18 @@ auto InternetStart::meet_console(
   tell(routes, {Route::Step::route_chosen, purpose, std::nullopt, chosen});
   tell(routes, {Route::Step::confirming_route, purpose, std::nullopt, chosen});
   return Met{std::move(peer.value()), std::move(selected.value())};
+}
+
+void InternetStart::trace_candidates(
+    const diagnostics::Trace& trace, diagnostics::Trace::Endpoint met,
+    std::span<const net::nat::holepunch::Candidate> offered) {
+  constexpr std::size_t written_at_most = 6;
+  for (const auto& candidate : offered | std::views::take(written_at_most)) {
+    const auto address = platform::parse_ip_address(candidate.addr);
+    if (address)
+      trace.endpoint(met, {address.value(), candidate.port},
+                     magic_enum::enum_name(candidate.type));
+  }
 }
 
 auto InternetStart::prepare_control_route(

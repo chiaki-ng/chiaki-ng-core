@@ -2,6 +2,10 @@
 
 #include "src/core/utils/bytes/endian.hpp"
 
+#include <algorithm>
+#include <format>
+#include <iterator>
+#include <string>
 #include <utility>
 
 namespace libchiaking::net::nat::stun {
@@ -160,6 +164,21 @@ auto AllocationDiscovery::estimate_four_divergent(
   return StunAllocationEstimate{d, increment, random_allocation};
 }
 
+auto AllocationDiscovery::agreeing(
+    std::span<const platform::SocketEndpoint> observations)
+    -> std::vector<platform::SocketEndpoint> {
+  std::vector<platform::SocketEndpoint> kept;
+  for (const auto& leader : observations) {
+    kept.clear();
+    std::ranges::copy_if(observations, std::back_inserter(kept),
+                         [&](const platform::SocketEndpoint& item) {
+                           return item.address == leader.address;
+                         });
+    if (kept.size() * 2U > observations.size()) return kept;
+  }
+  return {};
+}
+
 auto AllocationDiscovery::discover(
     platform::UdpSocket& socket, platform::Poller& poller,
     const platform::ClockProvider& clock,
@@ -233,6 +252,9 @@ auto AllocationDiscovery::discover(
     if (stop.stop_requested())
       return unexpected(StunAllocationDiscoveryError::cancelled);
     if (!mapped) return std::nullopt;
+    if (trace)
+      trace->endpoint(diagnostics::Trace::Endpoint::stun_answer, mapped.value(),
+                      std::format("{}:{}", entry.host, entry.port));
     // A server behind its own NAT reports an address the console cannot
     // reach; the data connection uses a single answer, so it must not win.
     if (!publicly_reachable(mapped.value().address)) {
@@ -285,9 +307,29 @@ auto AllocationDiscovery::discover(
   if (!count)
     return unexpected(resolved_any ? StunAllocationDiscoveryError::exhausted
                                    : StunAllocationDiscoveryError::no_servers);
-  auto estimate =
-      AllocationDiscovery::estimate(std::span{observations.data(), count});
+  const std::span answers{observations.data(), count};
+  auto estimate = AllocationDiscovery::estimate(answers);
   if (!estimate) return unexpected(StunAllocationDiscoveryError::exhausted);
+  const auto agreed = agreeing(answers);
+  if (!agreed.empty() &&
+      agreed.front().address != estimate.value().projected.address) {
+    if (trace)
+      trace->decision(diagnostics::Trace::Decision::outvoted_stun_mapping,
+                      agreed.size());
+    estimate = AllocationDiscovery::estimate(agreed);
+    if (!estimate) return unexpected(StunAllocationDiscoveryError::exhausted);
+  }
+  const auto bound = socket.local_endpoint();
+  if (trace)
+    trace->endpoint(
+        diagnostics::Trace::Endpoint::stun_choice, estimate.value().projected,
+        std::format(
+            "agreed={}/{} step={} random={} local_port={}",
+            std::ranges::count(answers, estimate.value().projected.address,
+                               &platform::SocketEndpoint::address),
+            count, estimate.value().increment,
+            estimate.value().random_allocation,
+            bound ? bound.value().port : 0));
   state.allocation = estimate.value();
   state.answered.reset();
   for (std::size_t k = count; k-- > 0;) {

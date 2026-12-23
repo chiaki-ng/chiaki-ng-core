@@ -741,6 +741,15 @@ class InternetStart {
   static auto candidates_of(
       const std::vector<net::nat::holepunch::Candidate>& offered) noexcept
       -> progress::InternetRoute::Candidates;
+  /// @brief Writes the first few candidates of an offer to the trace.
+  ///
+  /// @param trace The trace.
+  /// @param met Whose offer they are from.
+  /// @param offered The candidates; those that are not numeric addresses are
+  ///     left out.
+  static void trace_candidates(
+      const diagnostics::Trace& trace, diagnostics::Trace::Endpoint met,
+      std::span<const net::nat::holepunch::Candidate> offered);
   /// @brief Names the kind of route chosen.
   ///
   /// @param console The console's offer.

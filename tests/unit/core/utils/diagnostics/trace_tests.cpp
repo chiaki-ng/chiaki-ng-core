@@ -90,6 +90,25 @@ TEST_F(TraceTest, LogsADecisionDetail) {
       << record->c_str();
 }
 
+TEST_F(TraceTest, WritesAPrivateEndpointInFullAndMasksAPublicOne) {
+  using libchiaking::platform::IpAddress;
+  trace.endpoint(Trace::Endpoint::offered_candidate,
+                 {IpAddress::ipv4({192, 168, 60, 50}), 4000}, "local");
+  trace.endpoint(Trace::Endpoint::probe_heard,
+                 {IpAddress::ipv4({203, 0, 113, 77}), 4001}, "incoming");
+  auto record = next_line();
+  ASSERT_TRUE(record);
+  EXPECT_TRUE(std::strstr(record->c_str(),
+                          "endpoint=offered_candidate address=192.168.60.50 "
+                          "port=4000 detail=local"))
+      << record->c_str();
+  record = next_line();
+  ASSERT_TRUE(record);
+  EXPECT_TRUE(std::strstr(
+      record->c_str(), "endpoint=probe_heard address=public(*.77) port=4001"))
+      << record->c_str();
+}
+
 TEST_F(TraceTest, NamesARecordedState) {
   trace.record_state(libchiaking::diagnostics::Operation::offer_state,
                      OfferWait::awaiting_result);

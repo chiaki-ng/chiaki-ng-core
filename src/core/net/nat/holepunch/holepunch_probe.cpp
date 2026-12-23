@@ -127,7 +127,8 @@ auto Probe::wait_for_response_from_groups(
     const CandidateProbe& response_profile,
     const platform::StopToken& stop_token, std::chrono::nanoseconds timeout,
     bool* prior_answered, ProbeDiscoveryState* prior_discovery,
-    bool send_nat_probes) -> Expected<ProbeSocketPeerMatch, ProbeWaitError> {
+    bool send_nat_probes, const diagnostics::Trace* trace)
+    -> Expected<ProbeSocketPeerMatch, ProbeWaitError> {
   using platform::PollEvent;
   using platform::PollRequest;
   if (stop_token.stop_requested()) return unexpected(stopped(stop_token));
@@ -164,7 +165,12 @@ auto Probe::wait_for_response_from_groups(
     for (const auto& peer : group.peers) {
       if (stop_token.stop_requested()) return unexpected(stopped(stop_token));
       const auto sent = group.socket->send_to(request, peer);
-      sent_any = sent_any || (sent && sent.value() == request.size());
+      const bool whole = sent && sent.value() == request.size();
+      if (trace && send_nat_probes && !group.nat_probe && !whole)
+        trace->endpoint(
+            diagnostics::Trace::Endpoint::probe_unsent, peer,
+            sent ? "partly sent" : magic_enum::enum_name(sent.error()));
+      sent_any = sent_any || whole;
     }
   }
   if (!send_nat_probes && prior_discovery) {
@@ -241,6 +247,12 @@ auto Probe::wait_for_response_from_groups(
       const auto kind = ProbeCodec::classify(
           std::span<const std::byte>(buffer.data(), received.value().size),
           expected_request_id);
+      if (trace && discovery.heard.size() < heard_source_limit &&
+          !std::ranges::contains(discovery.heard, peer)) {
+        discovery.heard.push_back(peer);
+        trace->endpoint(diagnostics::Trace::Endpoint::probe_heard, peer,
+                        magic_enum::enum_name(kind));
+      }
       if (kind == ProbeDatagramKind::matching_response)
         return ProbeSocketPeerMatch{index, peer, answered_peer_request,
                                     derived};
@@ -325,7 +337,8 @@ auto Probe::wait_for_response_from_groups_with_retries(
     const platform::ClockProvider& clock, std::span<const std::byte> request,
     const std::array<std::byte, holepunch_request_id_size>& expected_request_id,
     const CandidateProbe& response_profile,
-    const platform::StopToken& stop_token, ProbeRetryPolicy policy)
+    const platform::StopToken& stop_token, ProbeRetryPolicy policy,
+    const diagnostics::Trace* trace)
     -> Expected<ProbeSocketPeerMatch, ProbeWaitError> {
   bool answered_peer_request = false;
   ProbeDiscoveryState discovery;
@@ -334,7 +347,7 @@ auto Probe::wait_for_response_from_groups_with_retries(
     const auto result = wait_for_response_from_groups(
         groups, poller, clock, request, expected_request_id, response_profile,
         stop_token, policy.attempt_timeout, &answered_peer_request, &discovery,
-        attempt == 0);
+        attempt == 0, trace);
     if (result || result.error() != ProbeWaitError::timeout) return result;
   }
   return unexpected(ProbeWaitError::timeout);
@@ -493,7 +506,8 @@ auto Probe::probe_peer(BoundSockets sockets, platform::DnsProvider& dns,
                        const platform::ClockProvider& clock,
                        platform::SecureRandomProvider& random,
                        const platform::StopToken& stop_token,
-                       const PeerProbeInput& input)
+                       const PeerProbeInput& input,
+                       const diagnostics::Trace* trace)
     -> Expected<SelectedCandidate, PeerProbeError> {
   if (stop_token.stop_requested()) return unexpected(PeerProbeError::cancelled);
   auto resolved =
@@ -512,7 +526,7 @@ auto Probe::probe_peer(BoundSockets sockets, platform::DnsProvider& dns,
   auto groups = plan.value().groups();
   auto match = wait_for_response_from_groups_with_retries(
       groups, poller, clock, request.value().packet, request.value().request_id,
-      request.value().response_profile, stop_token, input.retry);
+      request.value().response_profile, stop_token, input.retry, trace);
   if (!match) return unexpected(peer_probe_error(match.error()));
   auto answered = answer_candidate_requests(
       *groups[match.value().group_index].socket, poller, match.value().peer,

@@ -310,7 +310,8 @@ auto Offer::probe_peer(const net::nat::holepunch::ConnRequest& local_offer,
                        const platform::ClockProvider& clock,
                        platform::SecureRandomProvider& random,
                        const platform::StopToken& stop,
-                       net::nat::holepunch::ProbeRetryPolicy retry)
+                       net::nat::holepunch::ProbeRetryPolicy retry,
+                       const diagnostics::Trace* trace)
     -> Expected<net::nat::holepunch::SelectedCandidate, OfferProbeError> {
   if (stop.stop_requested()) return unexpected(OfferProbeError::cancelled);
   auto input = net::nat::holepunch::Probe::make_peer_probe_input(local_offer,
@@ -323,7 +324,8 @@ auto Offer::probe_peer(const net::nat::holepunch::ConnRequest& local_offer,
             : OfferProbeError::invalid_peer_offer);
   input.value().retry = retry;
   auto selected = net::nat::holepunch::Probe::probe_peer(
-      std::move(sockets), dns, poller, clock, random, stop, input.value());
+      std::move(sockets), dns, poller, clock, random, stop, input.value(),
+      trace);
   if (!selected) {
     switch (selected.error()) {
       case net::nat::holepunch::PeerProbeError::cancelled:
@@ -405,7 +407,8 @@ auto Offer::run_psn(std::uint64_t attempt, std::uint64_t own_req_id,
               refusal->kind == psn::remote_play::SessionErrorKind::cancelled;
           const bool rejected =
               send_own && refusal &&
-              refusal->kind == psn::remote_play::SessionErrorKind::http_status &&
+              refusal->kind ==
+                  psn::remote_play::SessionErrorKind::http_status &&
               refusal->status >= 400 && refusal->status < 500;
           const bool best_effort = send_own || own_offer_sent;
           if (!best_effort || cancelled || rejected || !refusal)

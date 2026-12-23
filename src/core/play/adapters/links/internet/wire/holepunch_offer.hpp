@@ -339,7 +339,8 @@ class OfferPsnError {
   /// @return The error, or nothing.
   constexpr auto push() const noexcept
       -> std::optional<psn::remote_play::BoundedPushReceiveError> {
-    if (const auto* push = std::get_if<psn::remote_play::BoundedPushReceiveError>(&cause_))
+    if (const auto* push =
+            std::get_if<psn::remote_play::BoundedPushReceiveError>(&cause_))
       return *push;
     return std::nullopt;
   }
@@ -534,6 +535,8 @@ class Offer {
   /// @param random Draws probe values.
   /// @param stop Stops the probe.
   /// @param retry How probes are retried.
+  /// @param trace Records what could not be sent and what arrived; may be
+  ///     null.
   /// @return The selected candidate and its socket; the probe's failure.
   [[nodiscard]] static auto probe_peer(
       const net::nat::holepunch::ConnRequest& local_offer,
@@ -541,7 +544,8 @@ class Offer {
       net::nat::holepunch::BoundSockets sockets, platform::DnsProvider& dns,
       platform::Poller& poller, const platform::ClockProvider& clock,
       platform::SecureRandomProvider& random, const platform::StopToken& stop,
-      net::nat::holepunch::ProbeRetryPolicy retry = {})
+      net::nat::holepunch::ProbeRetryPolicy retry = {},
+      const diagnostics::Trace* trace = nullptr)
       -> Expected<net::nat::holepunch::SelectedCandidate, OfferProbeError>;
 
   /// @brief Trades offers with the console through PSN: waits for its offer on

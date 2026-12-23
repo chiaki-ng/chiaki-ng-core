@@ -130,6 +130,15 @@ class AllocationDiscovery {
       std::span<const platform::SocketEndpoint> observations)
       -> Expected<StunAllocationEstimate, StunAllocationError>;
 
+  /// @brief Keeps the mappings of the address most observations share.
+  ///
+  /// @param observations The mappings, in the order observed.
+  /// @return The mappings of the address more than half of them carry, in
+  ///     order; empty when no address has a majority.
+  [[nodiscard]] static auto agreeing(
+      std::span<const platform::SocketEndpoint> observations)
+      -> std::vector<platform::SocketEndpoint>;
+
   /// @brief Observes the socket's mappings and estimates the next one.
   ///
   /// Fetches the server lists unless `cached` already holds an estimate, then
@@ -137,7 +146,8 @@ class AllocationDiscovery {
   /// first, until four answered. With a cached estimate it asks the server
   /// behind that estimate first, then the list, until one answers and returns
   /// that mapping with the cached step. Answers with a private or loopback
-  /// address are skipped. Stops asking once
+  /// address are skipped, and an estimate at an address most answers
+  /// contradict is made again from the ones that agree. Stops asking once
   /// `budget` has passed since the first server was asked and estimates from
   /// the mappings it has. Blocks for the list fetch (up to 10
   /// seconds per list), DNS, and up to `per_server_timeout` per server.

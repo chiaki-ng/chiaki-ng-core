@@ -7,6 +7,7 @@
 /// that a support log can be read by people and searched by tools alike.
 #pragma once
 #include "libchiaking/platform/diagnostics/provider.hpp"
+#include "libchiaking/platform/net/types.hpp"
 #include "libchiaking/platform/runtime/clock_provider.hpp"
 #include "libchiaking/platform/runtime/threading.hpp"
 
@@ -414,7 +415,27 @@ class Trace {
     /// @brief The gateway mapped the port but reported a private or
     /// carrier-grade NAT address, so STUN discovers the public mapping
     /// instead.
-    private_gateway_address
+    private_gateway_address,
+    /// @brief Most STUN servers agree on one public address and the estimate
+    /// followed another, so it is made again from those that agree; the
+    /// detail is how many agree.
+    outvoted_stun_mapping
+  };
+
+  /// @brief An address and port met while opening a route.
+  enum class Endpoint {
+    /// @brief The public mapping one STUN server reported.
+    stun_answer,
+    /// @brief The public mapping chosen from the answers.
+    stun_choice,
+    /// @brief A candidate offered to the console.
+    offered_candidate,
+    /// @brief A candidate the console offered.
+    console_candidate,
+    /// @brief A console candidate the first probe could not be sent to.
+    probe_unsent,
+    /// @brief Where a datagram came from while probing.
+    probe_heard
   };
 
   /// @brief Starts tracing for a component.
@@ -490,6 +511,26 @@ class Trace {
     write_decision(
         decision, static_cast<std::uint64_t>(std::to_underlying(*reason)),
         spelled.empty() ? std::string_view{"described above"} : spelled);
+  }
+  /// @brief Writes an address and port met while opening a route.
+  ///
+  /// A public address is masked down to its last part, which is enough to
+  /// tell two answers apart in a log that people share.
+  ///
+  /// @param met What the endpoint is.
+  /// @param where The endpoint.
+  /// @param detail Where it came from or how it was chosen.
+  void endpoint(Endpoint met, const platform::SocketEndpoint& where,
+                std::string_view detail) const noexcept {
+    if (!sink_) return;
+    try {
+      write(platform::LogSeverity::info,
+            std::format("{}: {}. endpoint={} address={} port={} detail={}",
+                        name(component_), title_of(met),
+                        magic_enum::enum_name(met), masked(where.address),
+                        where.port, detail));
+    } catch (...) {
+    }
   }
   /// @brief Runs a step, writing a line when it starts and one when it ends.
   ///
@@ -627,8 +668,45 @@ class Trace {
       case Decision::private_gateway_address:
         return "Discovering the public mapping through STUN because the "
                "gateway reported a private or carrier-grade NAT address";
+      case Decision::outvoted_stun_mapping:
+        return "Following the public address most STUN servers agree on "
+               "because the last answers differ";
     }
     return "Unknown decision";
+  }
+
+  /// @brief Words an endpoint for the readable part of its line.
+  ///
+  /// @param met What the endpoint is.
+  /// @return The words.
+  static auto title_of(Endpoint met) noexcept -> std::string_view {
+    switch (met) {
+      case Endpoint::stun_answer:
+        return "STUN server answered";
+      case Endpoint::stun_choice:
+        return "Public mapping chosen";
+      case Endpoint::offered_candidate:
+        return "Candidate offered to the console";
+      case Endpoint::console_candidate:
+        return "Candidate offered by the console";
+      case Endpoint::probe_unsent:
+        return "Probe could not be sent";
+      case Endpoint::probe_heard:
+        return "Datagram received while probing";
+    }
+    return "Unknown endpoint";
+  }
+  /// @brief Writes an address, hiding all but the last part of a public one.
+  ///
+  /// @param address The address.
+  /// @return The whole address when it is private, loopback or unspecified.
+  static auto masked(const platform::IpAddress& address) -> std::string {
+    auto text = platform::to_string(address);
+    if (address.is_private() || address.is_loopback() ||
+        address.is_unspecified())
+      return text;
+    const auto last = text.find_last_of(address.is_ipv4() ? '.' : ':');
+    return std::format("public(*{})", text.substr(last));
   }
 
   /// @brief Cuts a line to line_limit and writes it; the log must be set.

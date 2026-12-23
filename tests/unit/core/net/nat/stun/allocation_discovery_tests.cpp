@@ -1,7 +1,9 @@
+#include "libchiaking/detail/diagnostics/log_queue.hpp"
 #include "libchiaking/platform/default_factory.hpp"
 #include "libchiaking/platform/factory.hpp"
 #include "src/core/net/nat/stun/mapping_estimate.hpp"
 #include "src/core/net/nat/stun/public_servers.hpp"
+#include "src/core/utils/diagnostics/trace.hpp"
 #include "tests/support/enum_printing.hpp"
 #include "tests/support/stop_states.hpp"
 
@@ -147,13 +149,30 @@ class StunAllocationDiscovery : public ::testing::Test {
     dns.also_accepted_host = "misleading.example";
   }
 
+  /// Lists the preferred server four times, so one estimate takes four
+  /// answers.
+  void list_four_servers() {
+    const auto line = "preferred.example:" +
+                      std::to_string(peer->local_endpoint().value().port) +
+                      "\n";
+    const auto body = line + line + line + line;
+    http.response.body.assign(std::string_view{body});
+  }
+
+  auto logged() -> std::string {
+    std::string lines;
+    while (const auto record = log.read())
+      lines.append(record->c_str()).append("\n");
+    return lines;
+  }
+
   auto discover(SequentialRandom& source, const pf::StopToken& token,
                 std::chrono::nanoseconds timeout = stun::stun_reply_timeout,
                 stun::StunDiscoveryState* state = nullptr,
                 std::chrono::nanoseconds budget = stun::stun_discovery_budget) {
     return stun::AllocationDiscovery::discover(
         *client, *poller, factory.clock(), source, http, dns, token, timeout,
-        nullptr, state, budget);
+        &trace, state, budget);
   }
 
   static auto list_url() -> std::string {
@@ -175,7 +194,45 @@ class StunAllocationDiscovery : public ::testing::Test {
   SequentialRandom random;
   stun::StunDiscoveryState cache;
   const pf::StopToken stop;
+  libchiaking::diagnostics::LogQueue log{factory.clock()};
+  const libchiaking::diagnostics::Trace trace{
+      &log, factory.clock(),
+      libchiaking::diagnostics::Component::control_route};
 };
+
+TEST_F(StunAllocationDiscovery, FollowsTheMajorityWhenTheLastAnswerDiffers) {
+  list_four_servers();
+  constexpr std::array<std::byte, 4> wrong{std::byte{198}, std::byte{51},
+                                           std::byte{100}, std::byte{7}};
+  ASSERT_TRUE(answer_once(documentation_address, 0x2345, 0));
+  ASSERT_TRUE(answer_once(documentation_address, 0x2345, 12));
+  ASSERT_TRUE(answer_once(documentation_address, 0x2345, 24));
+  ASSERT_TRUE(answer_once(wrong, 1000, 36));
+  const auto mapped =
+      discover(random, stop, std::chrono::milliseconds{100}, &cache);
+  ASSERT_TRUE(mapped);
+  EXPECT_EQ(mapped.value().projected,
+            (pf::SocketEndpoint{pf::IpAddress::ipv4({192, 0, 2, 9}), 0x2345}));
+  EXPECT_FALSE(mapped.value().random_allocation);
+  const auto lines = logged();
+  EXPECT_NE(lines.find("most STUN servers agree on"), std::string::npos)
+      << lines;
+  EXPECT_NE(lines.find("endpoint=stun_choice address=public(*.9) port=9029 "
+                       "detail=agreed=3/4"),
+            std::string::npos)
+      << lines;
+}
+
+TEST_F(StunAllocationDiscovery, LogsEveryAnswerWithoutThePublicAddress) {
+  ASSERT_TRUE(answer_once());
+  ASSERT_TRUE(discover(random, stop, std::chrono::milliseconds{100}, &cache));
+  const auto lines = logged();
+  EXPECT_NE(lines.find("endpoint=stun_answer address=public(*.9) port=9029 "
+                       "detail=preferred.example:"),
+            std::string::npos)
+      << lines;
+  EXPECT_EQ(lines.find("192.0.2.9"), std::string::npos) << lines;
+}
 
 TEST_F(StunAllocationDiscovery, FetchesBothListsAndReturnsTheMapping) {
   ASSERT_TRUE(answer_once());

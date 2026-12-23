@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <vector>
 
 namespace nat_test {
 namespace {
@@ -68,6 +69,18 @@ class StunAllocationEstimate : public ::testing::Test {
   const pf::IpAddress c = pf::IpAddress::ipv4({198, 51, 100, 4});
   const pf::IpAddress d = pf::IpAddress::ipv4({198, 51, 100, 5});
 };
+
+TEST_F(StunAllocationEstimate, KeepsTheMappingsOfTheMajorityAddress) {
+  const Four outvoted{{{a, 5000}, {b, 9}, {a, 5000}, {a, 5001}}};
+  EXPECT_EQ(AllocationDiscovery::agreeing(outvoted),
+            (std::vector<pf::SocketEndpoint>{{a, 5000}, {a, 5000}, {a, 5001}}));
+}
+
+TEST_F(StunAllocationEstimate, KeepsNothingWithoutAMajority) {
+  const Four split{{{a, 5000}, {a, 5000}, {b, 5000}, {b, 5000}}};
+  EXPECT_TRUE(AllocationDiscovery::agreeing(split).empty());
+  EXPECT_TRUE(AllocationDiscovery::agreeing({}).empty());
+}
 
 TEST_F(StunAllocationEstimate, UsesASingleMappingAsIs) {
   const pf::SocketEndpoint single[] = {ep(192, 0, 2, 1, 40000)};

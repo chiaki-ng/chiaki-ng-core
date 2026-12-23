@@ -13,6 +13,7 @@
 #include "src/core/net/nat/holepunch/holepunch_candidate.hpp"
 #include "src/core/net/nat/holepunch/holepunch_conn_request.hpp"
 #include "src/core/net/nat/holepunch/limits.hpp"
+#include "src/core/utils/diagnostics/trace.hpp"
 
 #include <algorithm>
 #include <array>
@@ -222,11 +223,17 @@ struct ProbeSocketPeerMatch {
   bool derived{};
 };
 
+/// @brief Most sources written to the trace in one probe.
+inline constexpr std::size_t heard_source_limit = 8;
+
 /// @brief What probing learned across rounds.
 struct ProbeDiscoveryState {
   /// @brief Unlisted endpoints the console's traffic came from, at most 3;
   /// probed in later rounds.
   std::vector<platform::SocketEndpoint> derived;
+  /// @brief Sources already written to the trace, at most
+  /// heard_source_limit.
+  std::vector<platform::SocketEndpoint> heard;
 };
 
 /// @brief Why the probing sockets could not be made.
@@ -481,6 +488,8 @@ class Probe {
   /// @param answered_peer_request Carried across rounds; may be null.
   /// @param discovery Derived peers carried across rounds; may be null.
   /// @param send_nat_probes Whether NAT probe sockets send this round.
+  /// @param trace Records what could not be sent and what arrived; may be
+  ///     null.
   /// @return The match.
   /// @retval ProbeWaitError::protocol Bad groups, a malformed probe, or an
   ///     unexpected datagram from a listed peer.
@@ -495,7 +504,8 @@ class Probe {
       const CandidateProbe& response_profile,
       const platform::StopToken& stop_token, std::chrono::nanoseconds timeout,
       bool* answered_peer_request = nullptr,
-      ProbeDiscoveryState* discovery = nullptr, bool send_nat_probes = true)
+      ProbeDiscoveryState* discovery = nullptr, bool send_nat_probes = true,
+      const diagnostics::Trace* trace = nullptr)
       -> Expected<ProbeSocketPeerMatch, ProbeWaitError>;
 
   /// @brief Runs probe rounds until one matches, up to the policy's count.
@@ -511,6 +521,8 @@ class Probe {
   /// @param response_profile The fields answers are built from.
   /// @param stop_token Cancels the rounds.
   /// @param policy The rounds to run.
+  /// @param trace Records what could not be sent and what arrived; may be
+  ///     null.
   /// @return The match.
   /// @retval ProbeWaitError Any round's failure other than a timeout, or
   ///     timeout after the last round.
@@ -520,7 +532,8 @@ class Probe {
       const std::array<std::byte, holepunch_request_id_size>&
           expected_request_id,
       const CandidateProbe& response_profile,
-      const platform::StopToken& stop_token, ProbeRetryPolicy policy = {})
+      const platform::StopToken& stop_token, ProbeRetryPolicy policy = {},
+      const diagnostics::Trace* trace = nullptr)
       -> Expected<ProbeSocketPeerMatch, ProbeWaitError>;
 
   /// @brief Takes the winning socket out of the sockets; the rest are closed.
@@ -548,15 +561,16 @@ class Probe {
   /// @param random Draws the request id.
   /// @param stop_token Cancels probing.
   /// @param input The candidates, identities and rounds.
+  /// @param trace Records what could not be sent and what arrived; may be
+  ///     null.
   /// @return The socket and the console's endpoint.
   /// @retval PeerProbeError The first failure.
-  [[nodiscard]] static auto probe_peer(BoundSockets sockets,
-                                       platform::DnsProvider& dns,
-                                       platform::Poller& poller,
-                                       const platform::ClockProvider& clock,
-                                       platform::SecureRandomProvider& random,
-                                       const platform::StopToken& stop_token,
-                                       const PeerProbeInput& input)
+  [[nodiscard]] static auto probe_peer(
+      BoundSockets sockets, platform::DnsProvider& dns,
+      platform::Poller& poller, const platform::ClockProvider& clock,
+      platform::SecureRandomProvider& random,
+      const platform::StopToken& stop_token, const PeerProbeInput& input,
+      const diagnostics::Trace* trace = nullptr)
       -> Expected<SelectedCandidate, PeerProbeError>;
 
   /// @brief Builds the probing input from both connection requests.

@@ -36,6 +36,7 @@ With thanks to the following chiaki-ng core contributors
 - [Jamie Bartlett](https://github.com/Nikorag)
 - [Joni Bimbashi](https://github.com/jonibim)
 - [David Rosca](https://github.com/nowrep)
+- [xlanor](https://github.com/xlanor)
 - [Kyogre](https://github.com/kyogre404)
 
 
@@ -46,7 +47,7 @@ With special thanks to the following contributors who supplied or contributed to
 | [grill2010](https://github.com/streamingdv) | OG Chiaki-ng contributor of many protocol specs such as PSN Remote Holepunch and Couch Co-op |
 | [TechAnto](https://github.com/TechAntohere) | PS5 Researcher, Android TV fork maintainer, and contributor of protocol specs such as newer Takion protocols and cloud co-op |
 | [Forward Technologies LLC](https://github.com/ForWard-Technologies-LLC) | For providing the protocols for remote stream and allowing us to study and reimplement the protocol |
-| [kyogre404](https://github.com/kyogre404) | NX optimization |
+| [kyogre404](https://github.com/kyogre404) [xlanor](https://github.com/xlanor) | NX optimization |
 
 
 Based on the original Chiaki by [Florian Märkl](https://git.sr.ht/~thestr4ng3r/chiaki)
@@ -80,8 +81,9 @@ We still intend to work on other platforms in the future and welcome contributio
 |---|---|
 | macOS (26+)  | Well tested, used in macOS frontend  | 
 | iOS (26+)/iPadOS | Well tested, used in iOS/iPadOS frontend  | 
+|  Nintendo Switch (via Atmosphere) | Well tested, used in Akira | 
+|  Nintendo Switch 2 (via kaiHEN) | Well tested, used in Akira | 
 |  Linux |  Well tested, used in Linux frontend  | 
-|  Atmosphere (HorizonOS) | Well tested, used in Akira | 
 |  Windows | Well tested, used in Windows frontend  | 
 |  Android | It compiles and runs well in an android frontend  | 
 

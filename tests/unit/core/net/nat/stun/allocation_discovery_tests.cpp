@@ -67,17 +67,21 @@ class OneHostDns final : public pf::DnsProvider {
       -> libchiaking::Expected<std::vector<pf::IpAddress>,
                                pf::NetError> override {
     calls.emplace_back(host);
-    if (host == accepted_host)
+    if (host == accepted_host || host == also_accepted_host)
       return std::vector{pf::IpAddress::loopback_ipv4()};
     return libchiaking::unexpected(pf::NetError::host_unreachable);
   }
 
   std::string accepted_host;
+  std::string also_accepted_host;
   std::vector<std::string> calls;
 };
 
 class StunAllocationDiscovery : public ::testing::Test {
  protected:
+  static constexpr std::array<std::byte, 4> documentation_address{
+      std::byte{192}, std::byte{0}, std::byte{2}, std::byte{9}};
+
   void SetUp() override {
     auto made_client =
         network.sockets().create_udp_socket(pf::IpAddress::loopback_ipv4());
@@ -107,17 +111,40 @@ class StunAllocationDiscovery : public ::testing::Test {
     dns.accepted_host = "preferred.example";
   }
 
-  auto answer_once() -> bool {
-    constexpr std::array<std::byte, 32> response{
+  /// Queues an answer for the transaction whose bytes start at `first`, the
+  /// value SequentialRandom hands the query.
+  auto answer_once(
+      std::array<std::byte, 4> mapped = {std::byte{192}, std::byte{0},
+                                         std::byte{2}, std::byte{9}},
+      std::uint16_t port = 0x2345, std::uint8_t first = 0) -> bool {
+    std::array<std::byte, 32> response{
         std::byte{1},    std::byte{1},    std::byte{0},    std::byte{12},
-        std::byte{0x21}, std::byte{0x12}, std::byte{0xa4}, std::byte{0x42},
-        std::byte{0},    std::byte{1},    std::byte{2},    std::byte{3},
-        std::byte{4},    std::byte{5},    std::byte{6},    std::byte{7},
-        std::byte{8},    std::byte{9},    std::byte{10},   std::byte{11},
-        std::byte{0},    std::byte{1},    std::byte{0},    std::byte{8},
-        std::byte{0},    std::byte{1},    std::byte{0x23}, std::byte{0x45},
-        std::byte{192},  std::byte{0},    std::byte{2},    std::byte{9}};
+        std::byte{0x21}, std::byte{0x12}, std::byte{0xa4}, std::byte{0x42}};
+    for (std::size_t i = 0; i < 12; ++i)
+      response[8 + i] = static_cast<std::byte>(first + i);
+    const std::array<std::byte, 8> attribute{
+        std::byte{0},
+        std::byte{1},
+        std::byte{0},
+        std::byte{8},
+        std::byte{0},
+        std::byte{1},
+        static_cast<std::byte>(port >> 8),
+        static_cast<std::byte>(port & 0xff)};
+    for (std::size_t i = 0; i < attribute.size(); ++i)
+      response[20 + i] = attribute[i];
+    for (std::size_t i = 0; i < mapped.size(); ++i)
+      response[28 + i] = mapped[i];
     return static_cast<bool>(peer->send_to(response, client_endpoint));
+  }
+
+  /// Lists a misleading server before the preferred one; both resolve.
+  void list_a_misleading_server_first() {
+    const auto port = std::to_string(peer->local_endpoint().value().port);
+    const auto body =
+        "misleading.example:" + port + "\npreferred.example:" + port + "\n";
+    http.response.body.assign(std::string_view{body});
+    dns.also_accepted_host = "misleading.example";
   }
 
   auto discover(SequentialRandom& source, const pf::StopToken& token,
@@ -185,6 +212,70 @@ TEST_F(StunAllocationDiscovery, ReusesTheCachedStepWithOneServer) {
   EXPECT_EQ(data_mapping.value().projected.port, 0x2345);
   EXPECT_EQ(http.calls, 2U);
   EXPECT_EQ(dns.calls, std::vector<std::string>{"preferred.example"});
+}
+
+TEST_F(StunAllocationDiscovery, RefusesAPrivateMappingWhenReusingTheStep) {
+  ASSERT_TRUE(answer_once());
+  ASSERT_TRUE(discover(random, stop, std::chrono::milliseconds{100}, &cache));
+  ASSERT_TRUE(
+      answer_once({std::byte{10}, std::byte{1}, std::byte{2}, std::byte{3}}));
+  const auto data_mapping =
+      discover(random, stop, std::chrono::milliseconds{100}, &cache);
+  ASSERT_FALSE(data_mapping);
+  EXPECT_EQ(data_mapping.error(), Error::exhausted);
+}
+
+TEST_F(StunAllocationDiscovery, RefusesACarrierNatMapping) {
+  ASSERT_TRUE(
+      answer_once({std::byte{100}, std::byte{64}, std::byte{0}, std::byte{7}}));
+  const auto mapped = discover(random, stop, std::chrono::milliseconds{100});
+  ASSERT_FALSE(mapped);
+  EXPECT_EQ(mapped.error(), Error::exhausted);
+}
+
+TEST_F(StunAllocationDiscovery, AsksTheServerBehindTheEstimateFirst) {
+  list_a_misleading_server_first();
+  constexpr std::array<std::byte, 4> wrong{std::byte{198}, std::byte{51},
+                                           std::byte{100}, std::byte{7}};
+  ASSERT_TRUE(answer_once(wrong, 1000, 0));
+  ASSERT_TRUE(answer_once(
+      {std::byte{192}, std::byte{0}, std::byte{2}, std::byte{9}}, 0x2345, 12));
+  const auto control =
+      discover(random, stop, std::chrono::milliseconds{100}, &cache);
+  ASSERT_TRUE(control);
+  EXPECT_EQ(control.value().projected.address,
+            pf::IpAddress::ipv4({192, 0, 2, 9}));
+  ASSERT_TRUE(cache.answered);
+  EXPECT_EQ(cache.answered->host, "preferred.example");
+  dns.calls.clear();
+  random.next = 0;
+  ASSERT_TRUE(answer_once(
+      {std::byte{192}, std::byte{0}, std::byte{2}, std::byte{9}}, 0x3000, 0));
+  const auto data_mapping =
+      discover(random, stop, std::chrono::milliseconds{100}, &cache);
+  ASSERT_TRUE(data_mapping);
+  EXPECT_EQ(data_mapping.value().projected,
+            (pf::SocketEndpoint{pf::IpAddress::ipv4({192, 0, 2, 9}), 0x3000}));
+  EXPECT_EQ(dns.calls, std::vector<std::string>{"preferred.example"});
+}
+
+TEST_F(StunAllocationDiscovery,
+       FallsBackToTheListWhenTheRememberedServerFails) {
+  list_a_misleading_server_first();
+  ASSERT_TRUE(answer_once(
+      {std::byte{198}, std::byte{51}, std::byte{100}, std::byte{7}}, 1000, 0));
+  ASSERT_TRUE(answer_once(documentation_address, 0x2345, 12));
+  ASSERT_TRUE(discover(random, stop, std::chrono::milliseconds{100}, &cache));
+  dns.calls.clear();
+  dns.accepted_host.clear();
+  random.next = 0;
+  ASSERT_TRUE(answer_once(documentation_address, 0x3000, 0));
+  const auto data_mapping =
+      discover(random, stop, std::chrono::milliseconds{100}, &cache);
+  ASSERT_TRUE(data_mapping);
+  EXPECT_EQ(data_mapping.value().projected.port, 0x3000);
+  EXPECT_EQ(dns.calls, (std::vector<std::string>{"preferred.example",
+                                                 "misleading.example"}));
 }
 
 TEST_F(StunAllocationDiscovery, FallsBackToTheFixedServersWhenTheListFails) {

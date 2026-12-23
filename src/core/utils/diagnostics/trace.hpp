@@ -381,6 +381,10 @@ class Trace {
     /// @brief The preferred STUN server list could not be downloaded, so
     /// the built-in servers are used.
     builtin_stun_servers,
+    /// @brief A STUN server answered with a private, carrier-grade NAT or
+    /// loopback address, which the console cannot reach, so the next server
+    /// is asked.
+    private_stun_mapping,
     /// @brief No STUN server answered, so only the local address is offered
     /// and the console's answers to our probes have to open the route; the
     /// detail is the discovery error.
@@ -593,6 +597,9 @@ class Trace {
       case Decision::builtin_stun_servers:
         return "Using built-in STUN servers because the preferred "
                "server-list request failed";
+      case Decision::private_stun_mapping:
+        return "Asking the next STUN server because one answered with a "
+               "private address";
       case Decision::unmapped_offer:
         return "Offering only the local address because no STUN server "
                "answered";

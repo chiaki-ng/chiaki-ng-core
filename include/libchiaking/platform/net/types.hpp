@@ -224,6 +224,19 @@ class IpAddress {
     return bytes_[15] == 1;
   }
 
+  /// @brief Reports whether the address belongs to a private network:
+  /// IPv4 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 or the carrier-grade NAT
+  /// range 100.64.0.0/10, or IPv6 fc00::/7.
+  ///
+  /// @return True for those addresses; false otherwise, including for an
+  ///     IPv4-mapped private address.
+  constexpr bool is_private() const noexcept {
+    if (is_ipv6()) return (bytes_[0] & 0xfe) == 0xfc;
+    return bytes_[0] == 10 || (bytes_[0] == 172 && (bytes_[1] & 0xf0) == 16) ||
+           (bytes_[0] == 192 && bytes_[1] == 168) ||
+           (bytes_[0] == 100 && (bytes_[1] & 0xc0) == 64);
+  }
+
   /// @brief Reports whether this is an IPv4-mapped IPv6 address
   /// (::ffff:a.b.c.d).
   ///

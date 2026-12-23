@@ -61,6 +61,20 @@ enum class StunAllocationDiscoveryError : std::uint8_t {
   exhausted,
 };
 
+/// @brief Whether a mapped public address could be reached from the internet.
+///
+/// A STUN server or a router behind another NAT reports its own private,
+/// carrier-grade NAT or loopback address, which a console elsewhere cannot
+/// reach.
+///
+/// @param address The reported address.
+/// @return False for unspecified, loopback and private addresses.
+constexpr auto publicly_reachable(const platform::IpAddress& address) noexcept
+    -> bool {
+  return !address.is_unspecified() && !address.is_loopback() &&
+         !address.is_private();
+}
+
 /// @brief What discovery learns that later attempts may reuse: the fetched
 /// lists and the last estimate.
 struct StunDiscoveryState {
@@ -71,6 +85,9 @@ struct StunDiscoveryState {
   /// @brief The last estimate; once set, discovery asks one server and keeps
   /// its increment.
   std::optional<StunAllocationEstimate> allocation;
+  /// @brief The server whose answer gave the last estimate's address; asked
+  /// first once the estimate is reused, before the rest of the list.
+  std::optional<StunHostListEntry> answered;
 };
 
 /// @brief Learns how the local NAT allocates public ports by asking up to four
@@ -117,8 +134,10 @@ class AllocationDiscovery {
   ///
   /// Fetches the server lists unless `cached` already holds an estimate, then
   /// asks servers in build_host_order(), shuffling the fixed hosts after the
-  /// first, until four answered. With a cached estimate it asks until one
-  /// answers and returns that mapping with the cached step. Stops asking once
+  /// first, until four answered. With a cached estimate it asks the server
+  /// behind that estimate first, then the list, until one answers and returns
+  /// that mapping with the cached step. Answers with a private or loopback
+  /// address are skipped. Stops asking once
   /// `budget` has passed since the first server was asked and estimates from
   /// the mappings it has. Blocks for the list fetch (up to 10
   /// seconds per list), DNS, and up to `per_server_timeout` per server.

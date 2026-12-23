@@ -200,11 +200,64 @@ auto AllocationDiscovery::discover(
   auto order = PublicServers::build_host_order(state.preferred);
   const auto fallback_start = order.size() - PublicServers::fixed_hosts.size();
   std::array<platform::SocketEndpoint, observation_count> observations{};
+  std::array<std::size_t, observation_count> answered_by{};
   std::size_t count{};
   bool resolved_any = false;
   const auto asked_from = clock.now_microseconds();
   const auto budget_us = static_cast<std::uint64_t>(
       std::chrono::duration_cast<std::chrono::microseconds>(budget).count());
+  // Asks one server for this socket's mapping; nothing when it gives no
+  // usable answer, so the next one is asked.
+  const auto ask = [&](const StunHostListEntry& entry)
+      -> Expected<std::optional<platform::SocketEndpoint>,
+                  StunAllocationDiscoveryError> {
+    const StunServerHost host{entry.host, entry.port};
+    auto resolved =
+        diagnostics::observe(trace, diagnostics::Operation::stun_resolve, [&] {
+          return PublicServers::resolve_server_endpoints(
+              std::span{&host, 1}, platform::IpFamily::ipv4, dns, stop);
+        });
+    if (stop.stop_requested())
+      return unexpected(StunAllocationDiscoveryError::cancelled);
+    if (!resolved) return std::nullopt;
+    resolved_any = true;
+    net::nat::stun::TransactionId transaction{};
+    if (!random.fill_bytes(transaction))
+      return unexpected(StunAllocationDiscoveryError::random_failure);
+    auto mapped =
+        diagnostics::observe(trace, diagnostics::Operation::stun_binding, [&] {
+          return net::nat::stun::BindingClient{socket, poller, clock}.query(
+              resolved.value().front().endpoint, transaction, stop,
+              per_server_timeout);
+        });
+    if (stop.stop_requested())
+      return unexpected(StunAllocationDiscoveryError::cancelled);
+    if (!mapped) return std::nullopt;
+    // A server behind its own NAT reports an address the console cannot
+    // reach; the data connection uses a single answer, so it must not win.
+    if (!publicly_reachable(mapped.value().address)) {
+      if (trace)
+        trace->decision(diagnostics::Trace::Decision::private_stun_mapping);
+      return std::nullopt;
+    }
+    return mapped.value();
+  };
+  const auto reused = [&](const platform::SocketEndpoint& mapped) {
+    auto result = *state.allocation;
+    result.projected = mapped;
+    return result;
+  };
+  const auto is_answered = [&](const StunHostListEntry& entry) {
+    return state.answered && entry.host == state.answered->host &&
+           entry.port == state.answered->port;
+  };
+  // The server behind the last estimate gave the address the earlier offer
+  // carried, which got that connection through, so it is asked first.
+  if (reuse && state.answered) {
+    auto first = ask(*state.answered);
+    if (!first) return unexpected(first.error());
+    if (first.value()) return reused(*first.value());
+  }
   for (std::size_t i = 0; i < order.size(); ++i) {
     if (stop.stop_requested())
       return unexpected(StunAllocationDiscoveryError::cancelled);
@@ -219,35 +272,14 @@ auto AllocationDiscovery::discover(
         std::swap(order[fallback_start + j], order[fallback_start + selected]);
       }
     }
-    const StunServerHost host{order[i].host, order[i].port};
-    auto resolved =
-        diagnostics::observe(trace, diagnostics::Operation::stun_resolve, [&] {
-          return PublicServers::resolve_server_endpoints(
-              std::span{&host, 1}, platform::IpFamily::ipv4, dns, stop);
-        });
-    if (stop.stop_requested())
-      return unexpected(StunAllocationDiscoveryError::cancelled);
-    if (!resolved) continue;
-    resolved_any = true;
-    net::nat::stun::TransactionId transaction{};
-    if (!random.fill_bytes(transaction))
-      return unexpected(StunAllocationDiscoveryError::random_failure);
-    auto mapped =
-        diagnostics::observe(trace, diagnostics::Operation::stun_binding, [&] {
-          return net::nat::stun::BindingClient{socket, poller, clock}.query(
-              resolved.value().front().endpoint, transaction, stop,
-              per_server_timeout);
-        });
-    if (stop.stop_requested())
-      return unexpected(StunAllocationDiscoveryError::cancelled);
-    if (!mapped) continue;
-    if (reuse) {
-      auto result = *state.allocation;
-      result.projected = mapped.value();
-      return result;
-    }
-    if (mapped.value().port == 0) continue;
-    observations[count++] = mapped.value();
+    if (reuse && is_answered(order[i])) continue;
+    auto mapped = ask(order[i]);
+    if (!mapped) return unexpected(mapped.error());
+    if (!mapped.value()) continue;
+    if (reuse) return reused(*mapped.value());
+    if (mapped.value()->port == 0) continue;
+    answered_by[count] = i;
+    observations[count++] = *mapped.value();
     if (count == observations.size()) break;
   }
   if (!count)
@@ -257,6 +289,12 @@ auto AllocationDiscovery::discover(
       AllocationDiscovery::estimate(std::span{observations.data(), count});
   if (!estimate) return unexpected(StunAllocationDiscoveryError::exhausted);
   state.allocation = estimate.value();
+  state.answered.reset();
+  for (std::size_t k = count; k-- > 0;) {
+    if (observations[k].address != estimate.value().projected.address) continue;
+    state.answered = order[answered_by[k]];
+    break;
+  }
   return estimate.value();
 }
 

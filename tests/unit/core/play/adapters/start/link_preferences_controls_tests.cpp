@@ -30,9 +30,10 @@ class LinkControls : public ::testing::Test {
   static auto tuned() -> play::Preferences {
     auto preferences = controlled();
     preferences.sound = play::SoundRequest::create(6).value();
-    preferences.internet = play::InternetOptions::create(
-                               true, 500, 30s, play::PortMapping::off)
-                               .value();
+    preferences.internet =
+        play::InternetOptions::create(true, 500, 30s, play::PortMapping::off,
+                                      play::NetworkTest::off)
+            .value();
     preferences.developer =
         play::DeveloperTuning::create({.disable_audio = true,
                                        .disable_video = true,
@@ -63,6 +64,7 @@ TEST_F(LinkControls, DefaultOnAConsole) {
   EXPECT_EQ(defaults.port_guessing.count(), 75u);
   EXPECT_EQ(defaults.start_timeout, 60s);
   EXPECT_EQ(defaults.port_mapping, play::PortMapping::gateway);
+  EXPECT_EQ(defaults.network_test, play::NetworkTest::before_stream);
 }
 
 TEST_F(LinkControls, DefaultToADualSenseOnTheCloud) {
@@ -129,6 +131,7 @@ TEST_F(LinkControls, ResolveEveryPreferenceForAPs5) {
   EXPECT_EQ(ps5.port_guessing.count(), 80u);
   EXPECT_EQ(ps5.start_timeout, 30s);
   EXPECT_EQ(ps5.port_mapping, play::PortMapping::off);
+  EXPECT_EQ(ps5.network_test, play::NetworkTest::off);
 }
 
 TEST_F(LinkControls, DropSurroundForAPs4) {

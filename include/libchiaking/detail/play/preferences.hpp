@@ -571,6 +571,20 @@ enum class PortMapping : std::uint8_t {
   gateway
 };
 
+/// @brief Says whether an internet start measures the connection to the console
+/// before it streams.
+enum class NetworkTest : std::uint8_t {
+  /// @brief Nothing is measured, and the console is told to assume packets of
+  /// up to 1454 bytes and a 1 ms round trip. A path that carries less, such as
+  /// a mobile network, can lose every large video packet.
+  off,
+  /// @brief The largest packet the path carries and its round trip are
+  /// measured and given to the console. The test can add several seconds, and
+  /// up to 30 on a console that never answers; when it fails, the start goes
+  /// on with the values used by `off`.
+  before_stream
+};
+
 /// @brief Holds the options that only apply to remote play over the internet.
 ///
 /// They control how hard the client tries to open a direct path through the
@@ -587,8 +601,8 @@ class InternetOptions {
   /// otherwise.
   static constexpr std::chrono::seconds default_start_timeout{60};
 
-  /// @brief Uses default port guessing, InternetOptions::default_start_timeout
-  /// and no port mapping.
+  /// @brief Uses default port guessing, InternetOptions::default_start_timeout,
+  /// port mapping and the network test.
   constexpr InternetOptions() noexcept = default;
 
   /// @brief Builds the options, clamping the guess count into its allowed
@@ -601,17 +615,20 @@ class InternetOptions {
   ///     InternetOptions::maximum_port_guesses are clamped, not refused.
   /// @param start_timeout Time the internet start is given.
   /// @param port_mapping Whether the home router is asked to forward a port.
+  /// @param network_test Whether the connection is measured before streaming.
   /// @return The options, or `std::nullopt` when `start_timeout` is zero or
   ///     negative.
   [[nodiscard]] static constexpr auto create(
       bool force_port_guessing, std::size_t port_guesses,
       std::chrono::seconds start_timeout = default_start_timeout,
-      PortMapping port_mapping = PortMapping::gateway) noexcept
+      PortMapping port_mapping = PortMapping::gateway,
+      NetworkTest network_test = NetworkTest::before_stream) noexcept
       -> std::optional<InternetOptions> {
     if (start_timeout.count() <= 0) return std::nullopt;
     InternetOptions options;
     options.force_port_guessing_ = force_port_guessing;
     options.port_mapping_ = port_mapping;
+    options.network_test_ = network_test;
     options.port_guesses_ =
         port_guesses < minimum_port_guesses   ? minimum_port_guesses
         : port_guesses > maximum_port_guesses ? maximum_port_guesses
@@ -646,6 +663,12 @@ class InternetOptions {
   constexpr auto port_mapping() const noexcept -> PortMapping {
     return port_mapping_;
   }
+  /// @brief Returns whether the connection is measured before streaming.
+  ///
+  /// @return NetworkTest::before_stream unless the client turned it off.
+  constexpr auto network_test() const noexcept -> NetworkTest {
+    return network_test_;
+  }
 
   /// @brief Compares every option.
   friend constexpr auto operator==(const InternetOptions&,
@@ -657,6 +680,7 @@ class InternetOptions {
   std::size_t port_guesses_{default_port_guesses};
   std::chrono::seconds start_timeout_{default_start_timeout};
   PortMapping port_mapping_{PortMapping::gateway};
+  NetworkTest network_test_{NetworkTest::before_stream};
 };
 
 /// @brief Holds the options that only apply to a session with a console on

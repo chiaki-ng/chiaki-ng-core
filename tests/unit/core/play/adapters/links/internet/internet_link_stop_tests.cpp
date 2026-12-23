@@ -180,7 +180,7 @@ TEST_F(InternetLinkDataRouteStart, ToleratesLosingThePushAfterTheDataAccept) {
   EXPECT_EQ(rig.requests("release"), 0);
 }
 
-TEST_F(InternetLinkDataRouteStart, DrainsLateDataDatagramsBeforeTakion) {
+TEST_F(InternetLinkDataRouteStart, DrainsLateDataDatagramsBeforeCalibration) {
   ScriptedRemote<> rig{full_script()};
   auto& sockets = rig.sockets();
   sockets.respond_to_takion_init = true;

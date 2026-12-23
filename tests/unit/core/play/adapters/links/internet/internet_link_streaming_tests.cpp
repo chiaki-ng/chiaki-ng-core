@@ -37,6 +37,8 @@ struct Scenario {
   bool queue_session_id{true};
   bool pin_before_session_id{};
   unsigned extra_pin_requests{};
+  play::NetworkTest network_test{play::NetworkTest::before_stream};
+  bool answer_senkusha_init{true};
   bool answer_echo{true};
   bool fail_switch_send{};
 };
@@ -48,13 +50,14 @@ class InternetLinkStreaming : public internet_links::ScriptedInternetLinkTest {
     rig_.crypto().allow_registration_request = true;
     rig_.crypto().allow_stream_prepare = true;
     generate_before_ = rig_.crypto().generate_calls;
+    calibration_answered_ = scenario.answer_echo;
     auto& sockets = rig_.sockets();
     sockets.registration_ps4 = scenario.target == Target::ps4_10;
     rig_.answer_control_route();
     sockets.queue_session_id = scenario.queue_session_id;
     sockets.queue_pin_before_session_id = scenario.pin_before_session_id;
     sockets.extra_pin_requests = scenario.extra_pin_requests;
-    sockets.respond_to_takion_init = true;
+    sockets.respond_to_takion_init = scenario.answer_senkusha_init;
     sockets.respond_to_takion_cookie = true;
     sockets.respond_to_takion_data = true;
     sockets.respond_to_takion_big = true;
@@ -71,6 +74,7 @@ class InternetLinkStreaming : public internet_links::ScriptedInternetLinkTest {
       sockets.ctrl_server_type = "AAAAAAAAAAAAAAAAAAAAAA==";
     auto config = ScriptedRemote<>::configuration(scenario.target);
     config.enable_ipv6 = scenario.target == Target::ps4_10;
+    config.network_test = scenario.network_test;
     if (scenario.downgrade) {
       config.codec = remote_play::VideoCodec::h265;
       config.video.width = 1920;
@@ -128,24 +132,53 @@ class InternetLinkStreaming : public internet_links::ScriptedInternetLinkTest {
     }
   }
 
-  void pump_to_takion_init() {
+  void pump_to_the_stream_init() {
+    auto& sockets = rig_.sockets();
     for (int index = 0; index < 80; ++index) {
+      if (!calibration_answered_ && sockets.senkusha_control_sends != 0)
+        rig_.clock().now = 31'000'001;
       ASSERT_TRUE(link_->pump_once());
-      if (rig_.sockets().takion_init_sends == 1) return;
+      if (sockets.switch_request_sends == 1 && sockets.takion_init_sends == 2)
+        return;
     }
-    FAIL() << "the Takion init was never sent";
+    FAIL() << "the stream's Takion init was never sent";
+  }
+
+  void expect_calibration() {
+    auto& sockets = rig_.sockets();
+    auto& diagnostics = rig_.diagnostics();
+    if (calibration_answered_) {
+      EXPECT_EQ(sockets.takion_big_sends, 2U);
+      EXPECT_GE(sockets.senkusha_control_sends, 3U);
+      EXPECT_GT(sockets.takion_probe_sends, 10U);
+      EXPECT_EQ(sockets.client_mtu_final_sends, 1U);
+      EXPECT_TRUE(
+          diagnostics.contains("inbound_mtu=1454 outbound_mtu=1454 rtt_us="));
+      EXPECT_TRUE(diagnostics.contains("measured=true"));
+    } else {
+      EXPECT_GE(sockets.takion_big_sends, 2U);
+      EXPECT_GE(sockets.senkusha_control_sends, 1U);
+      EXPECT_EQ(sockets.takion_probe_sends, 0U);
+      EXPECT_EQ(sockets.client_mtu_final_sends, 0U);
+      expect_the_reference_fallback();
+    }
+  }
+
+  void expect_the_reference_fallback() {
+    EXPECT_TRUE(rig_.diagnostics().contains(
+        "inbound_mtu=1454 outbound_mtu=1454 rtt_us=1000 measured=false"));
   }
 
   void reach_streaming(bool session_key_mismatch = false) {
     auto& sockets = rig_.sockets();
-    ASSERT_NO_FATAL_FAILURE(pump_to_takion_init());
+    ASSERT_NO_FATAL_FAILURE(pump_to_the_stream_init());
     EXPECT_EQ(rig_.crypto().generate_calls, generate_before_ + 1);
-    for (int index = 0; index < 3 && sockets.takion_cookie_sends < 1; ++index)
+    for (int index = 0; index < 3 && sockets.takion_cookie_sends < 2; ++index)
       ASSERT_TRUE(link_->pump_once());
-    EXPECT_EQ(sockets.takion_cookie_sends, 1U);
+    EXPECT_EQ(sockets.takion_cookie_sends, 2U);
     for (int index = 0; index < 5 && sockets.active_big_ack_sends < 1; ++index)
       ASSERT_TRUE(link_->pump_once());
-    EXPECT_EQ(sockets.takion_big_sends, 1U);
+    expect_calibration();
     EXPECT_EQ(sockets.active_big_ack_sends, 1U);
     EXPECT_EQ(sockets.active_stream_info_sends, 1U);
     for (int index = 0; index < 20 && link_->state() != StreamState::streaming;
@@ -172,10 +205,7 @@ class InternetLinkStreaming : public internet_links::ScriptedInternetLinkTest {
     EXPECT_GT(sockets.last->send_calls, data_sends_before);
     EXPECT_EQ(link_->state(), StreamState::streaming);
     EXPECT_GE(sockets.distinct_takion_data_sends, 3U);
-    EXPECT_EQ(sockets.takion_big_sends, 1U);
-    EXPECT_EQ(sockets.senkusha_control_sends, 0U);
-    EXPECT_EQ(sockets.takion_probe_sends, 0U);
-    EXPECT_EQ(sockets.client_mtu_final_sends, 0U);
+    expect_calibration();
     auto& data_socket = *sockets.last;
     auto& ctrl_socket = *sockets.first;
     std::array<std::byte, 40> opus{};
@@ -316,6 +346,7 @@ class InternetLinkStreaming : public internet_links::ScriptedInternetLinkTest {
                          script::members_deleted_body}};
   play::Link* link_{};
   unsigned generate_before_{};
+  bool calibration_answered_{true};
 };
 
 TEST_F(InternetLinkStreaming, SettlesOnTheLaunchTheConsoleServerTypeAllows) {
@@ -548,6 +579,39 @@ TEST_F(InternetLinkStreaming, StreamsWithoutASenkushaEchoReply) {
 }
 
 TEST_F(InternetLinkStreaming,
+       StreamsOnTheReferenceWhenCalibrationGoesUnansweredForThirtySeconds) {
+  ASSERT_NO_FATAL_FAILURE(start({.answer_senkusha_init = false}));
+  auto& sockets = rig().sockets();
+  for (int index = 0; index < 80 && sockets.takion_init_sends == 0; ++index)
+    ASSERT_TRUE(link().pump_once());
+  ASSERT_GE(sockets.takion_init_sends, 1U);
+  const std::uint64_t calibrating_since = rig().clock().now;
+  pump_at(calibrating_since + 29'999'000);
+  EXPECT_EQ(sockets.switch_request_sends, 0U);
+  pump_at(calibrating_since + 30'000'001);
+  EXPECT_EQ(sockets.switch_request_sends, 1U);
+  expect_the_reference_fallback();
+  EXPECT_EQ(link().state(), StreamState::negotiating_stream);
+  EXPECT_TRUE(link().stop());
+}
+
+TEST_F(InternetLinkStreaming, StreamsWithoutMeasuringWhenTheNetworkTestIsOff) {
+  ASSERT_NO_FATAL_FAILURE(start({.network_test = play::NetworkTest::off}));
+  auto& sockets = rig().sockets();
+  for (int index = 0; index < 100 && link().state() != StreamState::streaming;
+       ++index)
+    ASSERT_TRUE(link().pump_once());
+  ASSERT_EQ(link().state(), StreamState::streaming);
+  EXPECT_EQ(sockets.takion_init_sends, 1U);
+  EXPECT_EQ(sockets.takion_big_sends, 1U);
+  EXPECT_EQ(sockets.senkusha_control_sends, 0U);
+  EXPECT_EQ(sockets.takion_probe_sends, 0U);
+  EXPECT_TRUE(rig().diagnostics().contains("Skipping calibration"));
+  expect_the_reference_fallback();
+  EXPECT_TRUE(link().stop());
+}
+
+TEST_F(InternetLinkStreaming,
        KeepsStreamingThroughALostPushAndFailedHeartbeatReplies) {
   ASSERT_NO_FATAL_FAILURE(start({}));
   ASSERT_NO_FATAL_FAILURE(reach_streaming());
@@ -589,12 +653,14 @@ TEST_F(InternetLinkStreaming, FailsTheRouteSwitchWhenItsRequestCannotBeSent) {
       start({.answer_echo = false, .fail_switch_send = true}));
   bool switch_failed = false;
   for (int index = 0; index < 80; ++index) {
+    if (rig().sockets().senkusha_control_sends != 0)
+      rig().clock().now = 31'000'001;
     const auto pumped = link().pump_once();
     if (!pumped) {
       switch_failed = true;
       break;
     }
-    ASSERT_NE(rig().sockets().takion_init_sends, 1U);
+    ASSERT_LT(rig().sockets().takion_init_sends, 2U);
   }
   ASSERT_TRUE(switch_failed);
   const auto detail = link().failure();

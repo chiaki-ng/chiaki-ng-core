@@ -107,6 +107,8 @@ struct InternetLinkConfiguration {
   std::size_t port_guess_count{net::nat::holepunch::default_port_guess_count};
   /// @brief Whether the home router is asked to forward a port.
   PortMapping port_mapping{PortMapping::gateway};
+  /// @brief Whether the connection is measured before streaming.
+  NetworkTest network_test{NetworkTest::before_stream};
   /// @brief How many sockets probe the NAT.
   std::size_t nat_probe_socket_count{
       net::nat::holepunch::default_nat_probe_socket_count};

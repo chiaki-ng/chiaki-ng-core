@@ -35,6 +35,9 @@ class LinkPreferences {
     /// @brief Whether an internet start asks the home router to forward a
     /// port.
     PortMapping port_mapping{PortMapping::gateway};
+    /// @brief Whether an internet start measures the connection before it
+    /// streams.
+    NetworkTest network_test{NetworkTest::before_stream};
   };
 
   /// @brief The resolved settings for a cloud link.

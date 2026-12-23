@@ -943,6 +943,21 @@ class InternetLink final : public Link,
     return inputs;
   }
 
+  [[nodiscard]] auto start_pipeline(rp::RouteCandidate route,
+                                    rp::LocalCtrlReadyTicket ticket,
+                                    rp::LocalCalibrationInputs inputs)
+      -> Expected<std::unique_ptr<rp::LocalCalibratedPipeline>,
+                  rp::LocalPipelineError> {
+    if (configuration_.network_test == NetworkTest::off)
+      return rp::LocalCalibratedPipeline::start_uncalibrated(
+          std::move(route), std::move(ticket), std::move(inputs.pipeline));
+    auto calibrating = rp::LocalStart::start_calibration(
+        std::move(route), std::move(ticket), std::move(inputs));
+    if (!calibrating)
+      return unexpected(rp::LocalPipelineError::senkusha_failed);
+    return std::move(calibrating.value());
+  }
+
   [[nodiscard]] auto start_data_pipeline() -> Result {
     if (!ready_ticket_ || !internet_.is_open() || !internet_.has_secrets() ||
         !ctrl_connected() || !pending_data_route_ ||
@@ -968,9 +983,8 @@ class InternetLink final : public Link,
     }
     stream_.route_through(candidate.transport ? candidate.transport->pollable()
                                               : nullptr);
-    auto started = rp::LocalCalibratedPipeline::start_uncalibrated(
-        std::move(candidate), std::move(*ready_ticket_),
-        std::move(inputs.pipeline));
+    auto started = start_pipeline(std::move(candidate),
+                                  std::move(*ready_ticket_), std::move(inputs));
     ready_ticket_.reset();
     if (!started) {
       if (const auto& switch_failure = stream_.transition_failure())
@@ -990,6 +1004,13 @@ class InternetLink final : public Link,
     if (!ctrl_connected() || !calibrated.transport ||
         calibrated.kind != rp::RouteKind::remote_rudp)
       return unexpected(rp::LocalPipelineError::route_unavailable);
+    const auto& network = calibrated.calibration;
+    log(platform::LogSeverity::info,
+        std::format("remote: stream route inbound_mtu={} outbound_mtu={} "
+                    "rtt_us={} measured={}",
+                    network.inbound_mtu, network.outbound_mtu,
+                    network.round_trip_time.adjusted_mean.count(),
+                    network.round_trip_time.successful != 0));
     on_route({progress::InternetRoute::Step::switching_control,
               progress::InternetRoute::Purpose::stream});
     net::transport::rudp::ProviderRudpHandshakeChannel channel{

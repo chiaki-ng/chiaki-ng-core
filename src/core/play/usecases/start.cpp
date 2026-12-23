@@ -381,6 +381,7 @@ auto Start::internet_link(std::shared_ptr<users::PsUser> player,
           net::protocol::remote_play::StreamError::invalid_configuration);
     configuration.value().nat_probe_socket_count = nat_probe_sockets;
     configuration.value().port_mapping = found.port_mapping;
+    configuration.value().network_test = found.network_test;
     configuration.value().stop = stop.token();
     return InternetLinks::playing(std::move(configuration.value()), platform_,
                                   pairings);

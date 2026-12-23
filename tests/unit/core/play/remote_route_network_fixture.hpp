@@ -185,7 +185,7 @@ class RouteSocket final : public platform::UdpSocket {
             if (chunk &&
                 std::holds_alternative<takion::InitChunk>(chunk.value())) {
               ++takion_init_sends_;
-              if (takion_init_sends_ == 1) {
+              if (switch_request_sends_ != 0 && !active_receiver_) {
                 active_receiver_.emplace(
                     takion::ReliableChannel::create(
                         takion::ReliableChannelConfig{

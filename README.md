@@ -79,11 +79,11 @@ We still intend to work on other platforms in the future and welcome contributio
 | Platform  | State  | 
 |---|---|
 | macOS (26+)  | Well tested, used in macOS frontend  | 
-| iOS (26+) | It compiles and has been linked and proven to run  |
-|  Linux |  It compiles and has been linked and proven to run | 
+| iOS (26+)/iPadOS | Well tested, used in iOS/iPadOS frontend  | 
+|  Linux |  Well tested, used in Linux frontend  | 
 |  Atmosphere (HorizonOS) | Well tested, used in Akira | 
-|  Windows | Uncompiled, untested. | 
-|  Android | Uncompiled, untested. | 
+|  Windows | Well tested, used in Windows frontend  | 
+|  Android | It compiles and runs well in an android frontend  | 
 
 ---
 

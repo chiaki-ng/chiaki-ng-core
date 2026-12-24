@@ -105,7 +105,7 @@ auto VideoIntake::settle(const VideoUnit& unit, VideoResult result)
   if (result.verdict == VideoVerdict::format_failed ||
       result.verdict == VideoVerdict::submit_failed)
     return unexpected(MediaFailure::decoder_submission);
-  selected_ = unit.profile_index();
+  if (result.verdict != VideoVerdict::dropped) selected_ = unit.profile_index();
   switch (result.verdict) {
     case VideoVerdict::presented:
       rejections_since_output_.store(0, std::memory_order_relaxed);

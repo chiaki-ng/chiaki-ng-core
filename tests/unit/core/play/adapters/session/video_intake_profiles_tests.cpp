@@ -72,6 +72,25 @@ TEST_F(VideoIntakeProfiles, AreBoundedInCountHeaderAndDimension) {
   EXPECT_EQ(kept.value().profile_header().size(), 3U);
 }
 
+TEST_F(VideoIntakeProfiles, OfferTheHeaderAgainAfterADroppedFrame) {
+  Intake intake{clock()};
+  ASSERT_TRUE(intake.configure(stream_info(1)));
+  const auto dropped = intake.admit(frame(1));
+  ASSERT_TRUE(dropped);
+  EXPECT_TRUE(dropped.value().profile_changed());
+  EXPECT_TRUE(intake.settle(dropped.value(), {VideoVerdict::dropped, 0}));
+
+  const auto taken = intake.admit(frame(2));
+  ASSERT_TRUE(taken);
+  EXPECT_TRUE(taken.value().profile_changed());
+  EXPECT_FALSE(taken.value().profile_header().empty());
+  EXPECT_TRUE(intake.settle(taken.value(), {VideoVerdict::accepted, 0}));
+
+  const auto after = intake.admit(frame(3));
+  ASSERT_TRUE(after);
+  EXPECT_FALSE(after.value().profile_changed());
+}
+
 TEST_F(VideoIntakeProfiles, FollowStricterLimits) {
   auto wide = stream_info(1);
   wide.profiles[0].width = 5000;

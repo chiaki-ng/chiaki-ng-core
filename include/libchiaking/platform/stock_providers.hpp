@@ -12,6 +12,7 @@
 #include <libchiaking/platform/curl/services.hpp>
 #include <libchiaking/platform/default.hpp>
 #include <libchiaking/platform/defaults.hpp>
+#include <libchiaking/platform/dtls/mbedtls/provider.hpp>
 #include <libchiaking/platform/dtls/openssl/provider.hpp>
 #include <libchiaking/platform/http/curl/multi_provider.hpp>
 #include <libchiaking/platform/http/curl/provider.hpp>

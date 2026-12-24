@@ -1,7 +1,12 @@
 #pragma once
 
-#include "src/core/net/kakusan/protocol_error.hpp"
 #include "libchiaking/platform/dtls/openssl/provider.hpp"
+#include "libchiaking/platform/dtls/provider.hpp"
+#include "src/core/net/kakusan/protocol_error.hpp"
+#if defined(DATAGRAM_SECURITY_CLIENT_MBEDTLS) || \
+    defined(DATAGRAM_SECURITY_SERVER_MBEDTLS)
+#include "libchiaking/platform/dtls/mbedtls/provider.hpp"
+#endif
 #include "libchiaking/platform/runtime/clock_provider.hpp"
 #include "libchiaking/platform/runtime/threading.hpp"
 #include "src/core/net/kakusan/datagram_security.hpp"
@@ -39,8 +44,21 @@ class DatagramSecurityRig : public ::testing::Test {
   using Role = libchiaking::net::kakusan::SecurityRole;
   using State = libchiaking::net::kakusan::SecurityState;
   using Digest = libchiaking::net::kakusan::Digest256;
-  using Provider =
+  using Provider = libchiaking::platform::SecureDatagramProvider;
+#if defined(DATAGRAM_SECURITY_CLIENT_MBEDTLS)
+  using ClientProvider =
+      libchiaking::platform::mbedtls::MbedTlsSecureDatagramProvider;
+#else
+  using ClientProvider =
       libchiaking::platform::openssl::OpenSslSecureDatagramProvider;
+#endif
+#if defined(DATAGRAM_SECURITY_SERVER_MBEDTLS)
+  using ServerProvider =
+      libchiaking::platform::mbedtls::MbedTlsSecureDatagramProvider;
+#else
+  using ServerProvider =
+      libchiaking::platform::openssl::OpenSslSecureDatagramProvider;
+#endif
 
   static constexpr std::uint64_t ms = 1000;
   static constexpr std::uint64_t sec = 1'000'000;
@@ -57,8 +75,10 @@ class DatagramSecurityRig : public ::testing::Test {
     std::optional<Error> server;
   };
 
-  static auto provider() -> Provider& {
-    return test_support::kakusan::SecureDatagrams<Provider>::provider();
+  static auto provider(Role role = Role::client) -> Provider& {
+    if (role == Role::server)
+      return test_support::kakusan::SecureDatagrams<ServerProvider>::provider();
+    return test_support::kakusan::SecureDatagrams<ClientProvider>::provider();
   }
 
   static auto steady() -> const libchiaking::platform::SteadyClock& {
@@ -93,7 +113,7 @@ class DatagramSecurityRig : public ::testing::Test {
 
   static auto make(Role role, Config config = {}) -> Security {
     auto created = libchiaking::net::kakusan::DatagramSecurity::open(
-        provider(), role, std::move(config));
+        provider(role), role, std::move(config));
     EXPECT_TRUE(created);
     if (!created) return nullptr;
     return std::move(created).value();

@@ -8,9 +8,11 @@
 #include <libchiaking/platform/runtime/random_provider.hpp>
 
 #include <gtest/gtest.h>
+#include <openssl/evp.h>
 
 #include <array>
 #include <cstddef>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -94,6 +96,49 @@ class PmullGmacTest : public ::testing::Test {
     return bytes;
   }
 
+  [[nodiscard]] auto gcm_tag(std::span<const std::byte> key,
+                             std::span<const std::byte> iv,
+                             std::span<const std::byte> aad,
+                             std::span<const std::byte> ciphertext)
+      -> PmullGmac::Block {
+    constexpr PmullGmac::Block zero_block{};
+    PmullGmac::Block hash_key{};
+    PmullGmac::Block encrypted_counter{};
+    PmullGmac::Block tag{};
+    EXPECT_TRUE(openssl.aes128_encrypt_block(key, zero_block, hash_key));
+    const PmullGmac gmac{hash_key};
+    EXPECT_TRUE(openssl.aes128_encrypt_block(key, gmac.counter_block(iv),
+                                             encrypted_counter));
+    gmac.authenticate(aad, ciphertext, encrypted_counter, tag);
+    return tag;
+  }
+
+  static auto openssl_accepts(std::span<const std::byte> key,
+                              std::span<const std::byte> iv,
+                              std::span<const std::byte> aad,
+                              std::span<const std::byte> ciphertext,
+                              PmullGmac::Block tag) -> bool {
+    const std::unique_ptr<EVP_CIPHER_CTX, decltype(&EVP_CIPHER_CTX_free)>
+        context{EVP_CIPHER_CTX_new(), &EVP_CIPHER_CTX_free};
+    std::vector<unsigned char> plaintext(ciphertext.size() + tag.size());
+    int written = 0;
+    return context &&
+           EVP_DecryptInit_ex(context.get(), EVP_aes_128_gcm(), nullptr,
+                              octets(key), octets(iv)) == 1 &&
+           EVP_DecryptUpdate(context.get(), nullptr, &written, octets(aad),
+                             static_cast<int>(aad.size())) == 1 &&
+           EVP_DecryptUpdate(context.get(), plaintext.data(), &written,
+                             octets(ciphertext),
+                             static_cast<int>(ciphertext.size())) == 1 &&
+           EVP_CIPHER_CTX_ctrl(context.get(), EVP_CTRL_GCM_SET_TAG,
+                               static_cast<int>(tag.size()), tag.data()) == 1 &&
+           EVP_DecryptFinal_ex(context.get(), plaintext.data(), &written) == 1;
+  }
+
+  static auto octets(std::span<const std::byte> bytes) -> const unsigned char* {
+    return reinterpret_cast<const unsigned char*>(bytes.data());
+  }
+
   static constexpr std::size_t rounds = 2000;
 
   PmullGmacOverOpenSsl pmull;
@@ -124,6 +169,53 @@ TEST_F(PmullGmacTest, MatchesTheAllZeroKnownAnswer) {
   std::array<std::byte, aes128_gcm_tag_size> tag{};
   ASSERT_TRUE(pmull.aes128_gmac(zero_key, zero_iv, {}, tag));
   EXPECT_EQ(tag, zero_tag);
+}
+
+TEST_F(PmullGmacTest, MatchesGcmSpecificationTestCase2) {
+  constexpr auto key = hex_bytes<16>("00000000000000000000000000000000");
+  constexpr auto iv = hex_bytes<12>("000000000000000000000000");
+  constexpr auto ciphertext = hex_bytes<16>("0388dace60b6a392f328c2b971b2fe78");
+  constexpr auto expected = hex_bytes<16>("ab6e47d42cec13bdf53a67b21257bddf");
+  EXPECT_EQ(gcm_tag(key, iv, {}, ciphertext), expected);
+}
+
+TEST_F(PmullGmacTest, MatchesGcmSpecificationTestCase3) {
+  constexpr auto key = hex_bytes<16>("feffe9928665731c6d6a8f9467308308");
+  constexpr auto iv = hex_bytes<12>("cafebabefacedbaddecaf888");
+  constexpr auto ciphertext = hex_bytes<64>(
+      "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e"
+      "21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091473f5985");
+  constexpr auto expected = hex_bytes<16>("4d5c2af327cd64a62cf35abd2ba6fab4");
+  EXPECT_EQ(gcm_tag(key, iv, {}, ciphertext), expected);
+}
+
+TEST_F(PmullGmacTest, MatchesGcmSpecificationTestCase4) {
+  constexpr auto key = hex_bytes<16>("feffe9928665731c6d6a8f9467308308");
+  constexpr auto iv = hex_bytes<12>("cafebabefacedbaddecaf888");
+  constexpr auto aad =
+      hex_bytes<20>("feedfacedeadbeeffeedfacedeadbeefabaddad2");
+  constexpr auto ciphertext = hex_bytes<60>(
+      "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e"
+      "21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091");
+  constexpr auto expected = hex_bytes<16>("5bc94fbc3221a5db94fae95ae7121a47");
+  EXPECT_EQ(gcm_tag(key, iv, aad, ciphertext), expected);
+}
+
+TEST_F(PmullGmacTest, OpenSslAcceptsItsTagsOnRandomCiphertexts) {
+  for (std::size_t round = 0; round < rounds; ++round) {
+    const auto key = random_bytes(aes128_key_size);
+    const auto iv = random_bytes(aes128_gcm_iv_size_min);
+    const auto aad = random_bytes(1 + round % 61);
+    const auto ciphertext = random_bytes(1 + (round * 7) % 1300);
+    ASSERT_FALSE(key.empty()) << "round " << round;
+    ASSERT_FALSE(iv.empty()) << "round " << round;
+    auto tag = gcm_tag(key, iv, aad, ciphertext);
+    EXPECT_TRUE(openssl_accepts(key, iv, aad, ciphertext, tag))
+        << "round " << round;
+    tag[round % tag.size()] ^= std::byte{1};
+    EXPECT_FALSE(openssl_accepts(key, iv, aad, ciphertext, tag))
+        << "round " << round;
+  }
 }
 
 TEST_F(PmullGmacTest, AgreesWithOpenSslOnRandomInputs) {

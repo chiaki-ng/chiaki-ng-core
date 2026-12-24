@@ -186,6 +186,27 @@ libchiaking_gtest_domain(core/net/kakusan
         datagram_security_staging_tests.cpp
     OPTIONAL_LIBS libchiaking_crypto_openssl libchiaking_dtls_openssl OpenSSL::SSL OpenSSL::Crypto
     IF LIBCHIAKING_KAKUSAN)
+foreach(libchiaking_dtls_pairing IN ITEMS both client server)
+    set(libchiaking_dtls_pairing_defines)
+    if(NOT libchiaking_dtls_pairing STREQUAL "server")
+        list(APPEND libchiaking_dtls_pairing_defines DATAGRAM_SECURITY_CLIENT_MBEDTLS=1)
+    endif()
+    if(NOT libchiaking_dtls_pairing STREQUAL "client")
+        list(APPEND libchiaking_dtls_pairing_defines DATAGRAM_SECURITY_SERVER_MBEDTLS=1)
+    endif()
+    libchiaking_gtest_domain(platform/dtls/mbedtls_${libchiaking_dtls_pairing}
+        FOLDERS platform/dtls/mbedtls
+        LIBS libchiaking libchiaking_test_crypto libchiaking_dtls_mbedtls libchiaking_dtls_openssl
+            OpenSSL::SSL OpenSSL::Crypto
+        DEFINES ${libchiaking_dtls_pairing_defines}
+        SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/core/net/kakusan/datagram_security_tests.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/core/net/kakusan/datagram_security_profile_tests.cpp"
+        IF LIBCHIAKING_KAKUSAN AND TARGET libchiaking_dtls_mbedtls AND TARGET libchiaking_dtls_openssl)
+endforeach()
+libchiaking_gtest_domain(platform/dtls/mbedtls_kakusan
+    FOLDERS platform/dtls/mbedtls_kakusan
+    LIBS libchiaking libchiaking_test_crypto libchiaking_dtls_mbedtls
+    IF LIBCHIAKING_KAKUSAN AND TARGET libchiaking_dtls_mbedtls)
 libchiaking_gtest_domain(core/kakusan
     LIBS libchiaking
         libchiaking_test_crypto
@@ -236,6 +257,16 @@ libchiaking_gtest_domain(platform/crypto/armv8
 libchiaking_gtest_domain(platform/crypto/micro_ecc
     LIBS libchiaking_crypto_micro_ecc libchiaking_crypto_openssl libchiaking
     IF TARGET libchiaking_crypto_micro_ecc AND TARGET libchiaking_crypto_openssl)
+set(libchiaking_openssl_vectors "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/platform/crypto/openssl")
+libchiaking_gtest_domain(platform/crypto/software
+    LIBS libchiaking_crypto_software libchiaking_crypto_micro_ecc libchiaking_crypto_openssl libchiaking
+    DEFINES PLATFORM_CRYPTO_PORTABLE=1
+    SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/tests/support/crypto/portable_crypto.cpp"
+        "${libchiaking_openssl_vectors}/digests_tests.cpp"
+        "${libchiaking_openssl_vectors}/ed25519_tests.cpp"
+        "${libchiaking_openssl_vectors}/p256_tests.cpp"
+        "${libchiaking_openssl_vectors}/scrypt_tests.cpp"
+    IF TARGET libchiaking_crypto_software AND TARGET libchiaking_crypto_openssl)
 libchiaking_gtest_domain(platform/http/curl LIBS libchiaking_curl IF LIBCHIAKING_CURL)
 libchiaking_gtest_domain(platform/websocket/curl LIBS libchiaking_curl
     OPTIONAL_SOURCES aia_chain_tests.cpp

@@ -51,6 +51,9 @@
 /// @namespace libchiaking::platform::boringssl
 /// @brief Stock providers backed by BoringSSL.
 
+/// @namespace libchiaking::platform::mbedtls
+/// @brief Secure datagram provider backed by Mbed TLS.
+
 /// @namespace libchiaking::platform::libnx
 /// @brief Providers for Nintendo Switch homebrew, backed by libnx.
 

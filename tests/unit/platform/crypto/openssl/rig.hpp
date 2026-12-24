@@ -3,6 +3,9 @@
 #include "src/core/utils/text/hex.hpp"
 
 #include <libchiaking/platform/crypto/openssl/provider.hpp>
+#if defined(PLATFORM_CRYPTO_PORTABLE)
+#include "tests/support/crypto/portable_crypto.hpp"
+#endif
 #include <libchiaking/platform/crypto/provider.hpp>
 
 #include <gtest/gtest.h>
@@ -45,7 +48,11 @@ class OpenSslCryptoTest : public ::testing::Test {
     return bytes;
   }
 
+#if defined(PLATFORM_CRYPTO_PORTABLE)
+  test_support::PortableCrypto crypto;
+#else
   libchiaking::platform::openssl::OpenSslCryptoProvider crypto;
+#endif
 };
 
 }  // namespace platform_crypto_test

@@ -70,6 +70,7 @@ The public API is C++ only.
 | `libchiaking_gateway`, `libchiaking_chiaki_ng` | the core |
 | `libchiaking_crypto_openssl` / `libchiaking_crypto_boringssl` | the crypto provider |
 | `libchiaking_dtls_openssl` | OpenSSL with `libssl` 3.2 or newer |
+| `libchiaking_dtls_mbedtls` | Mbed TLS 4, found through its CMake package |
 | `libchiaking_curl` | curl |
 | `libchiaking_default_platform` (`platform::DefaultPlatform`) | a crypto provider and curl |
 | `libchiaking_media_opus` | Opus |

@@ -38,9 +38,18 @@ void PmullGmac::authenticate(
     std::span<const std::byte> aad,
     std::span<const std::byte, aes128_block_size> encrypted_counter,
     std::span<std::byte> tag) const noexcept {
+  authenticate(aad, {}, encrypted_counter, tag);
+}
+
+void PmullGmac::authenticate(
+    std::span<const std::byte> aad, std::span<const std::byte> ciphertext,
+    std::span<const std::byte, aes128_block_size> encrypted_counter,
+    std::span<std::byte> tag) const noexcept {
   Block state{};
   absorb(state, aad);
-  fold(state, lengths_block(std::uint64_t{aad.size()} * 8U, 0));
+  absorb(state, ciphertext);
+  fold(state, lengths_block(std::uint64_t{aad.size()} * 8U,
+                            std::uint64_t{ciphertext.size()} * 8U));
   state = multiply(state, hash_key_.span());
   fold(state, encrypted_counter);
   const auto written = std::min(tag.size(), state.size());

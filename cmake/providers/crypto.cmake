@@ -86,8 +86,9 @@ if(LIBCHIAKING_CRYPTO_LIBNX OR (libchiaking_pmull_host AND LIBCHIAKING_BUILD_TES
     target_include_directories(libchiaking_microecc SYSTEM
         PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/lib>")
     set_source_files_properties(src/lib/microecc/uECC.c
-        PROPERTIES COMPILE_DEFINITIONS uECC_SUPPORTS_secp256r1=1)
-    target_compile_definitions(libchiaking_microecc INTERFACE uECC_SUPPORTS_secp256r1=1)
+        PROPERTIES COMPILE_DEFINITIONS "uECC_SUPPORTS_secp256r1=1;uECC_ENABLE_VLI_API=1")
+    target_compile_definitions(libchiaking_microecc
+        INTERFACE uECC_SUPPORTS_secp256r1=1 uECC_ENABLE_VLI_API=1)
 
     add_library(libchiaking_crypto_armv8 STATIC
         src/platform/crypto/armv8/gmac.cpp)
@@ -98,13 +99,32 @@ if(LIBCHIAKING_CRYPTO_LIBNX OR (libchiaking_pmull_host AND LIBCHIAKING_BUILD_TES
     libchiaking_enable_strict_warnings(libchiaking_crypto_armv8)
 
     add_library(libchiaking_crypto_micro_ecc STATIC
-        src/platform/crypto/micro_ecc/key_pair.cpp)
+        src/platform/crypto/micro_ecc/key_pair.cpp
+        src/platform/crypto/micro_ecc/p256_point.cpp)
     target_include_directories(libchiaking_crypto_micro_ecc
         PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(libchiaking_crypto_micro_ecc
         PUBLIC libchiaking
         PRIVATE libchiaking_microecc)
     libchiaking_enable_strict_warnings(libchiaking_crypto_micro_ecc)
+
+    add_library(libchiaking_monocypher STATIC src/lib/monocypher/monocypher.c)
+    set_source_files_properties(src/lib/monocypher/monocypher.c PROPERTIES LANGUAGE CXX)
+    target_include_directories(libchiaking_monocypher SYSTEM
+        PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/lib>")
+    target_compile_definitions(libchiaking_monocypher
+        PUBLIC MONOCYPHER_CPP_NAMESPACE=libchiaking_monocypher)
+
+    add_library(libchiaking_crypto_software STATIC
+        src/platform/crypto/software/ed25519.cpp
+        src/platform/crypto/software/scrypt.cpp
+        src/platform/crypto/software/sha512.cpp)
+    target_include_directories(libchiaking_crypto_software
+        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(libchiaking_crypto_software
+        PUBLIC libchiaking
+        PRIVATE libchiaking_monocypher)
+    libchiaking_enable_strict_warnings(libchiaking_crypto_software)
 endif()
 
 if(LIBCHIAKING_CRYPTO_LIBNX)
@@ -114,6 +134,25 @@ if(LIBCHIAKING_CRYPTO_LIBNX)
         PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(libchiaking_crypto_libnx
         PUBLIC libchiaking
-        PRIVATE libchiaking_crypto_armv8 libchiaking_crypto_micro_ecc)
+        PRIVATE libchiaking_crypto_armv8 libchiaking_crypto_micro_ecc
+            libchiaking_crypto_software)
     libchiaking_enable_strict_warnings(libchiaking_crypto_libnx)
+endif()
+
+find_package(MbedTLS 4 CONFIG QUIET)
+option(LIBCHIAKING_DTLS_MBEDTLS
+    "Build the Mbed TLS secure datagram backend (default: ON when Mbed TLS 4 is found)"
+    ${MbedTLS_FOUND})
+
+if(LIBCHIAKING_DTLS_MBEDTLS)
+    find_package(MbedTLS 4 CONFIG REQUIRED)
+    add_library(libchiaking_dtls_mbedtls STATIC
+        src/platform/dtls/mbedtls/provider.cpp
+        src/platform/dtls/mbedtls/server_hello.cpp)
+    target_include_directories(libchiaking_dtls_mbedtls
+        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(libchiaking_dtls_mbedtls
+        PUBLIC libchiaking
+        PRIVATE MbedTLS::mbedtls)
+    libchiaking_enable_strict_warnings(libchiaking_dtls_mbedtls)
 endif()

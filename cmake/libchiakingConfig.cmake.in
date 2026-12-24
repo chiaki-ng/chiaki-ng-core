@@ -11,6 +11,9 @@ endif()
 if(@LIBCHIAKING_CRYPTO_BORINGSSL@)
     find_dependency(OpenSSL CONFIG)
 endif()
+if(@LIBCHIAKING_DTLS_MBEDTLS@)
+    find_dependency(MbedTLS 4 CONFIG)
+endif()
 if(@LIBCHIAKING_CURL@)
     find_dependency(CURL 7.86)
 endif()
@@ -26,7 +29,7 @@ endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/libchiakingTargets.cmake")
 
-foreach(libchiaking_component IN ITEMS @LIBCHIAKING_EXPORT_NAMES@ curl crypto_openssl crypto_boringssl dtls_openssl
+foreach(libchiaking_component IN ITEMS @LIBCHIAKING_EXPORT_NAMES@ curl crypto_openssl crypto_boringssl dtls_openssl dtls_mbedtls
         default_platform media_opus)
     if(TARGET libchiaking::${libchiaking_component})
         set(libchiaking_${libchiaking_component}_FOUND 1)

@@ -217,6 +217,10 @@
 /// @brief Crypto arithmetic on the ARMv8 cryptographic extension, shared by
 /// any provider that runs on a CPU with it.
 
+/// @namespace libchiaking::platform::software
+/// @brief Primitives computed in portable code, for a platform whose system
+/// library lacks them.
+
 /// @namespace libchiaking::platform::micro_ecc
 /// @brief ECDH key pairs computed with the vendored micro-ecc library, for
 /// providers whose platform has no elliptic-curve support of its own.
@@ -235,6 +239,10 @@
 /// @namespace libchiaking::platform::openssl::staging_lifecycle
 /// @brief The state machine of the OpenSSL secure datagram session's
 /// retransmission staging.
+
+/// @namespace libchiaking::platform::mbedtls
+/// @brief The handshake details the Mbed TLS secure datagram session reads for
+/// itself.
 
 /// @namespace libchiaking::platform::threading
 /// @brief Thread naming for the stock threading provider.

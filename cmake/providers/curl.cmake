@@ -46,17 +46,23 @@ if(LIBCHIAKING_CURL)
             target_compile_definitions(libchiaking_curl PRIVATE LIBCHIAKING_CURL_AIA_DEFAULT_PATHS=1)
         endif()
     elseif(LIBCHIAKING_CURL_AIA_MBEDTLS)
-        find_path(LIBCHIAKING_MBEDTLS_INCLUDE_DIR mbedtls/x509_crt.h REQUIRED)
-        find_library(LIBCHIAKING_MBEDX509_LIBRARY mbedx509 REQUIRED)
-        find_library(LIBCHIAKING_MBEDCRYPTO_LIBRARY mbedcrypto REQUIRED)
+        if(LIBCHIAKING_DTLS_MBEDTLS)
+            set(libchiaking_aia_mbedtls_libraries MbedTLS::mbedx509)
+        else()
+            find_path(LIBCHIAKING_MBEDTLS_INCLUDE_DIR mbedtls/x509_crt.h REQUIRED)
+            find_library(LIBCHIAKING_MBEDX509_LIBRARY mbedx509 REQUIRED)
+            find_library(LIBCHIAKING_MBEDCRYPTO_LIBRARY mbedcrypto REQUIRED)
+            target_include_directories(libchiaking_curl SYSTEM PRIVATE "${LIBCHIAKING_MBEDTLS_INCLUDE_DIR}")
+            set(libchiaking_aia_mbedtls_libraries
+                "${LIBCHIAKING_MBEDX509_LIBRARY}" "${LIBCHIAKING_MBEDCRYPTO_LIBRARY}")
+        endif()
         target_sources(libchiaking_curl PRIVATE
             src/platform/websocket/curl/aia_chain_mbedtls.cpp
             src/platform/websocket/curl/aia_trust_source.cpp
             "${LIBCHIAKING_PLATFORM_AIA_ROOTS_SOURCE}")
         target_compile_definitions(libchiaking_curl PRIVATE LIBCHIAKING_CURL_AIA=1)
-        target_include_directories(libchiaking_curl SYSTEM PRIVATE "${LIBCHIAKING_MBEDTLS_INCLUDE_DIR}")
         target_link_libraries(libchiaking_curl PRIVATE
-            "${LIBCHIAKING_MBEDX509_LIBRARY}" "${LIBCHIAKING_MBEDCRYPTO_LIBRARY}"
+            ${libchiaking_aia_mbedtls_libraries}
             ${LIBCHIAKING_PLATFORM_AIA_ROOTS_LIBRARIES})
     else()
         target_compile_definitions(libchiaking_curl PRIVATE LIBCHIAKING_CURL_AIA=0)

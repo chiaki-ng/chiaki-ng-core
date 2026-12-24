@@ -188,6 +188,108 @@ class LibnxCryptoProvider final : public CryptoProvider {
   [[nodiscard]] auto aes128_cipher(std::span<const std::byte> key)
       -> Expected<std::unique_ptr<Aes128Cipher>, CryptoError> override;
 
+  /// @brief Computes SHA-512 in portable code; libnx has none. See
+  /// CryptoProvider::sha512.
+  /// @param input Bytes to hash.
+  /// @param digest Destination of exactly sha512_digest_size bytes.
+  /// @return Nothing on success.
+  /// @retval CryptoError::invalid_argument @p digest has the wrong size.
+  [[nodiscard]] auto sha512(std::span<const std::byte> input,
+                            std::span<std::byte> digest)
+      -> Expected<void, CryptoError> override;
+  /// @brief Computes HMAC-SHA-512 in portable code. See
+  /// CryptoProvider::hmac_sha512.
+  /// @param key HMAC key of any length.
+  /// @param input Bytes to authenticate.
+  /// @param digest Destination of exactly hmac_sha512_digest_size bytes.
+  /// @return Nothing on success.
+  /// @retval CryptoError::invalid_argument @p digest has the wrong size.
+  [[nodiscard]] auto hmac_sha512(std::span<const std::byte> key,
+                                 std::span<const std::byte> input,
+                                 std::span<std::byte> digest)
+      -> Expected<void, CryptoError> override;
+  /// @brief Stretches a password in portable code around libnx's HMAC. See
+  /// CryptoProvider::scrypt.
+  /// @param password Secret to stretch.
+  /// @param salt Salt for the derivation.
+  /// @param parameters Work factors.
+  /// @param output Destination for the derived bytes.
+  /// @return Nothing on success.
+  /// @retval CryptoError::invalid_argument @p output is empty or a work factor
+  ///     is not acceptable.
+  /// @retval CryptoError::backend_failure It would need more than 64 MiB, or
+  ///     the memory is not available.
+  [[nodiscard]] auto scrypt(std::span<const std::byte> password,
+                            std::span<const std::byte> salt,
+                            ScryptParameters parameters,
+                            std::span<std::byte> output)
+      -> Expected<void, CryptoError> override;
+  /// @brief Derives an Ed25519 public key with Monocypher. See
+  /// CryptoProvider::ed25519_public_key.
+  /// @param seed Exactly ed25519_seed_size bytes.
+  /// @param public_key Destination of exactly ed25519_public_key_size bytes.
+  /// @return Nothing on success.
+  /// @retval CryptoError::invalid_argument A span has the wrong size.
+  [[nodiscard]] auto ed25519_public_key(std::span<const std::byte> seed,
+                                        std::span<std::byte> public_key)
+      -> Expected<void, CryptoError> override;
+  /// @brief Signs with Ed25519 through Monocypher. See
+  /// CryptoProvider::ed25519_sign.
+  /// @param seed Private seed of exactly ed25519_seed_size bytes.
+  /// @param message Message to sign.
+  /// @param signature Destination of exactly ed25519_signature_size bytes.
+  /// @return Nothing on success.
+  /// @retval CryptoError::invalid_argument A span has the wrong size.
+  [[nodiscard]] auto ed25519_sign(std::span<const std::byte> seed,
+                                  std::span<const std::byte> message,
+                                  std::span<std::byte> signature)
+      -> Expected<void, CryptoError> override;
+  /// @brief Checks an Ed25519 signature through Monocypher. See
+  /// CryptoProvider::ed25519_verify.
+  /// @param public_key Exactly ed25519_public_key_size bytes.
+  /// @param message Message the signature should cover.
+  /// @param signature Exactly ed25519_signature_size bytes.
+  /// @return Whether the signature is valid.
+  /// @retval CryptoError::invalid_argument A span has the wrong size.
+  [[nodiscard]] auto ed25519_verify(std::span<const std::byte> public_key,
+                                    std::span<const std::byte> message,
+                                    std::span<const std::byte> signature)
+      -> Expected<bool, CryptoError> override;
+  /// @brief Multiplies the P-256 generator with micro-ecc. See
+  /// CryptoProvider::p256_base_multiply.
+  /// @param scalar Big-endian scalar of exactly p256_scalar_size bytes.
+  /// @param point Destination of exactly p256_point_size bytes.
+  /// @return Nothing on success.
+  /// @retval CryptoError::invalid_argument A span has the wrong size, or the
+  ///     product is the point at infinity.
+  [[nodiscard]] auto p256_base_multiply(std::span<const std::byte> scalar,
+                                        std::span<std::byte> point)
+      -> Expected<void, CryptoError> override;
+  /// @brief Multiplies a P-256 point with micro-ecc. See
+  /// CryptoProvider::p256_multiply.
+  /// @param scalar Big-endian scalar of exactly p256_scalar_size bytes.
+  /// @param point Point in uncompressed SEC1 form.
+  /// @param product Destination of exactly p256_point_size bytes.
+  /// @return Nothing on success.
+  /// @retval CryptoError::invalid_argument A span has the wrong size, @p point
+  ///     is not on the curve, or the product is the point at infinity.
+  [[nodiscard]] auto p256_multiply(std::span<const std::byte> scalar,
+                                   std::span<const std::byte> point,
+                                   std::span<std::byte> product)
+      -> Expected<void, CryptoError> override;
+  /// @brief Adds two P-256 points with micro-ecc's field arithmetic. See
+  /// CryptoProvider::p256_add.
+  /// @param left First point in uncompressed SEC1 form.
+  /// @param right Second point in the same form.
+  /// @param sum Destination of exactly p256_point_size bytes.
+  /// @return Nothing on success.
+  /// @retval CryptoError::invalid_argument A span has the wrong size, an
+  ///     operand is not on the curve, or the sum is the point at infinity.
+  [[nodiscard]] auto p256_add(std::span<const std::byte> left,
+                              std::span<const std::byte> right,
+                              std::span<std::byte> sum)
+      -> Expected<void, CryptoError> override;
+
  private:
   class HardwareCipher;
 

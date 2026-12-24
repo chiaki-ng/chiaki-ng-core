@@ -54,6 +54,20 @@ class PmullGmac {
       std::span<const std::byte, aes128_block_size> encrypted_counter,
       std::span<std::byte> tag) const noexcept;
 
+  /// @brief Finishes an AES-128-GCM tag over authenticated data and the
+  /// ciphertext that follows it.
+  ///
+  /// @param aad The data that is authenticated but not encrypted, of any
+  ///     length.
+  /// @param ciphertext The encrypted bytes, of any length.
+  /// @param encrypted_counter The encryption of counter_block() for the nonce.
+  /// @param tag Receives the leading bytes of the 16-byte tag; at most
+  ///     aes128_gcm_tag_size bytes are written.
+  void authenticate(
+      std::span<const std::byte> aad, std::span<const std::byte> ciphertext,
+      std::span<const std::byte, aes128_block_size> encrypted_counter,
+      std::span<std::byte> tag) const noexcept;
+
  private:
   /// @brief Multiplies two field elements in GCM's bit order with PMULL.
   ///

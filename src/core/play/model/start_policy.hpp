@@ -88,7 +88,8 @@ class StartPolicy {
   static constexpr std::chrono::seconds rest_between_attempts{2};
   /// @brief Extra attempts, two seconds apart, a home or internet start gets
   /// while a console still closing this client's last session reports Remote
-  /// Play in use.
+  /// Play in use, or, at home, once its counted attempts are spent while it
+  /// still refuses the connection.
   static constexpr std::uint32_t handover_attempts = 6;
   /// @brief Reconnections an internet stream gets after it drops for a
   /// network reason, StartPolicy::run_attempts; counted afresh only once a
@@ -184,7 +185,9 @@ class StartPolicy {
   /// Once it gives up it keeps giving up.
   ///
   /// An in-use refusal during a handover is retried without counting against
-  /// StartPolicy::attempts or the first-failure wake.
+  /// StartPolicy::attempts or the first-failure wake. At home, a refused
+  /// connection after the counted attempts are spent uses the handover tries
+  /// left, waking the console every refused_wake_every of them.
   ///
   /// @param failure What is known about the failed attempt.
   /// @return Next::try_again for an in-use refusal while handover tries are

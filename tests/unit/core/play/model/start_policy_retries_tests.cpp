@@ -135,6 +135,29 @@ TEST_F(StartPolicyRetries, WaitsOutTheConsoleClosingRightAfterLeaving) {
   EXPECT_EQ(then_refused.attempt(), 3u);
 }
 
+TEST_F(StartPolicyRetries, KeepsTryingAConsoleThatRefusesRightAfterLeaving) {
+  const auto refused = failed(Cause::session_request_connection_refused);
+  StartPolicy fresh{Where::home};
+  StartPolicy handover{Where::home, play::ConsoleHandover::just_left};
+  while (fresh.after(refused) != Next::give_up) {
+    EXPECT_NE(handover.after(refused), Next::give_up);
+  }
+  EXPECT_EQ(fresh.attempt(), StartPolicy::attempts(Where::home));
+  for (std::uint32_t wait = 1; wait <= StartPolicy::handover_attempts; ++wait) {
+    SCOPED_TRACE(wait);
+    EXPECT_EQ(handover.after(refused),
+              wait % StartPolicy::refused_wake_every == 0
+                  ? Next::wake_then_try_again
+                  : Next::try_again);
+  }
+  EXPECT_EQ(handover.after(refused), Next::give_up);
+  EXPECT_EQ(handover.attempt(), StartPolicy::attempts(Where::home) +
+                                    StartPolicy::handover_attempts);
+
+  StartPolicy internet{Where::internet, play::ConsoleHandover::just_left};
+  EXPECT_EQ(internet.after(refused), Next::give_up);
+}
+
 TEST_F(StartPolicyRetries, WaitsOutAClosingConsoleOnlyAfterLeavingItAtHome) {
   StartPolicy cancelled{Where::home, play::ConsoleHandover::just_left};
   EXPECT_EQ(

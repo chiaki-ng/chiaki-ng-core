@@ -169,16 +169,28 @@ auto StartPolicy::after(const Failure& failure) noexcept -> Next {
     return Next::try_again;
   }
   const auto counted = attempt_ - handover_used_;
+  const bool refused =
+      failure.cause == EndReason::Cause::session_request_connection_refused ||
+      (!failure.cause &&
+       failure.quit == ConsoleQuit::Reason::session_request_connection_refused);
+  if (!lifecycle_.finished() && where_ == Where::home && refused &&
+      counted >= attempts(where_) && handover_left_ > 0 &&
+      worth_another_try(where_, failure)) {
+    // A console closing this client's last session can refuse for longer
+    // than the counted attempts last
+    --handover_left_;
+    ++handover_used_;
+    ++attempt_;
+    if (handover_used_ % refused_wake_every != 0) return Next::try_again;
+    lifecycle_.wake();
+    return Next::wake_then_try_again;
+  }
   if (lifecycle_.finished() || !worth_another_try(where_, failure) ||
       counted >= attempts(where_)) {
     lifecycle_.give_up();
     return Next::give_up;
   }
   const bool first = counted == 1;
-  const bool refused =
-      failure.cause == EndReason::Cause::session_request_connection_refused ||
-      (!failure.cause &&
-       failure.quit == ConsoleQuit::Reason::session_request_connection_refused);
   const bool wake_again = refused && (counted - 1) % refused_wake_every == 0;
   ++attempt_;
   if (where_ != Where::home || !(first || wake_again)) return Next::try_again;

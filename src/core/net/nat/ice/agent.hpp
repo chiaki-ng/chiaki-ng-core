@@ -127,6 +127,8 @@ struct Base {
   /// @brief Interface preference; higher is preferred, ties go to the lower
   /// address and port.
   std::uint16_t preference{};
+  /// @brief The public address the router forwards to it, when it does.
+  std::optional<platform::SocketEndpoint> forwarded{};
 };
 
 /// @brief What an agent is made with.
@@ -328,7 +330,10 @@ class Agent {
     std::size_t server{};
     /// @brief Its priority.
     std::uint32_t priority{};
-    /// @brief `h<address>` for hosts, `s<address>x<server>` for reflexive.
+    /// @brief Whether the router forwards it, so no server keeps it alive.
+    bool forwarded{};
+    /// @brief `h<address>` for hosts, `s<address>x<server>` for reflexive and
+    /// `f<address>` for forwarded ones.
     std::string foundation;
     /// @brief When its mapping is next refreshed, monotonic microseconds.
     std::uint64_t refresh_at_us{};
@@ -532,6 +537,10 @@ class Agent {
   /// @retval Error::internal Duplicate socket ids.
   /// @retval Error::crypto_unavailable Randomness failed.
   [[nodiscard]] auto initialise(AgentConfig config) -> Result<void>;
+  /// @brief Adds the reflexive candidate of a base the router forwards to.
+  ///
+  /// @param base Index of the base.
+  void offer_forwarded(std::size_t base);
   /// @brief Queues a query to every server for every base of its family.
   ///
   /// @param now_us The current time.
@@ -935,7 +944,8 @@ class Agent {
   std::deque<EarlyRequest> early_;
   /// @brief The next pair id.
   std::uint32_t next_pair_id_{1};
-  /// @brief When gathering ends regardless, monotonic microseconds.
+  /// @brief When gathering ends regardless, monotonic microseconds. Drawn in
+  /// to gathering_grace_us once a server has reported a public address.
   std::uint64_t gathering_deadline_us_{};
   /// @brief Progress, failure, closure, held checks and consent, with the
   /// events not yet taken.

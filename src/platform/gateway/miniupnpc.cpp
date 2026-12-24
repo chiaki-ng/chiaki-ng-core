@@ -190,6 +190,21 @@ class MiniProvider final : public GatewayProvider {
       ports.push_back(port);
     }
 
+    auto serves_another(std::uint16_t port) -> bool {
+      std::array<char, 16> client{};
+      std::array<char, 6> client_port{};
+      std::array<char, 80> description{};
+      std::array<char, 4> enabled{};
+      std::array<char, 16> lease{};
+      const auto text = std::to_string(port);
+      const auto found = UPNP_GetSpecificPortMappingEntry(
+          urls.controlURL, data.first.servicetype, text.c_str(), "UDP", nullptr,
+          client.data(), client_port.data(), description.data(), enabled.data(),
+          lease.data());
+      return found == UPNPCOMMAND_SUCCESS &&
+             std::string_view{client.data()} != std::string_view{lan.data()};
+    }
+
     bool remove_ports() {
       std::vector<std::uint16_t> pending;
       {
@@ -231,33 +246,12 @@ class MiniProvider final : public GatewayProvider {
     auto local_address() const -> IpAddress override { return state_->local; }
     auto map_udp(std::uint16_t port, const StopToken& stop)
         -> Expected<SocketEndpoint, GatewayError> override {
-      if (!port) return unexpected(GatewayError::invalid_response);
-      if (state_->closed.load()) return unexpected(GatewayError::unavailable);
-      auto state = state_;
-      return bounded<SocketEndpoint>(
-          *worker_,
-          [state, port]() -> Expected<SocketEndpoint, GatewayError> {
-            if (state->closed.load())
-              return unexpected(GatewayError::unavailable);
-            const auto text = std::to_string(port);
-            if (UPNP_AddPortMapping(state->urls.controlURL,
-                                    state->data.first.servicetype, text.c_str(),
-                                    text.c_str(), state->lan.data(),
-                                    "Chiaki Streaming", "UDP", nullptr,
-                                    "0") != UPNPCOMMAND_SUCCESS)
-              return unexpected(GatewayError::network);
-            state->record(port);
-            std::array<char, 64> external{};
-            if (UPNP_GetExternalIPAddress(
-                    state->urls.controlURL, state->data.first.servicetype,
-                    external.data()) != UPNPCOMMAND_SUCCESS)
-              return unexpected(GatewayError::network);
-            auto ip = parse_ip_address(external.data());
-            if (!ip || !ip.value().is_ipv4() || ip.value().is_unspecified())
-              return unexpected(GatewayError::invalid_response);
-            return SocketEndpoint{ip.value(), port};
-          },
-          stop, map_timeout);
+      return map(port, port, Taken::overwrite, stop);
+    }
+    auto map_udp_from(std::uint16_t port, std::uint16_t public_port,
+                      const StopToken& stop)
+        -> Expected<SocketEndpoint, GatewayError> override {
+      return map(port, public_port, Taken::refuse, stop);
     }
     auto close() -> Expected<void, GatewayError> override {
       state_->closed.store(true);
@@ -273,6 +267,45 @@ class MiniProvider final : public GatewayProvider {
     }
 
    private:
+    enum class Taken { overwrite, refuse };
+
+    auto map(std::uint16_t port, std::uint16_t public_port, Taken taken,
+             const StopToken& stop) -> Expected<SocketEndpoint, GatewayError> {
+      if (!port || !public_port)
+        return unexpected(GatewayError::invalid_response);
+      if (state_->closed.load()) return unexpected(GatewayError::unavailable);
+      auto state = state_;
+      return bounded<SocketEndpoint>(
+          *worker_,
+          [state, port, public_port,
+           taken]() -> Expected<SocketEndpoint, GatewayError> {
+            if (state->closed.load())
+              return unexpected(GatewayError::unavailable);
+            if (taken == Taken::refuse && state->serves_another(public_port))
+              return unexpected(GatewayError::network);
+            const auto text = std::to_string(port);
+            const auto public_text = std::to_string(public_port);
+            if (UPNP_AddPortMapping(state->urls.controlURL,
+                                    state->data.first.servicetype,
+                                    public_text.c_str(), text.c_str(),
+                                    state->lan.data(),
+                                    "Chiaki Streaming", "UDP", nullptr,
+                                    "0") != UPNPCOMMAND_SUCCESS)
+              return unexpected(GatewayError::network);
+            state->record(public_port);
+            std::array<char, 64> external{};
+            if (UPNP_GetExternalIPAddress(
+                    state->urls.controlURL, state->data.first.servicetype,
+                    external.data()) != UPNPCOMMAND_SUCCESS)
+              return unexpected(GatewayError::network);
+            auto ip = parse_ip_address(external.data());
+            if (!ip || !ip.value().is_ipv4() || ip.value().is_unspecified())
+              return unexpected(GatewayError::invalid_response);
+            return SocketEndpoint{ip.value(), public_port};
+          },
+          stop, map_timeout);
+    }
+
     std::shared_ptr<GatewayWorker> worker_;
     std::shared_ptr<GatewayState> state_;
   };

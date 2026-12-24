@@ -78,6 +78,34 @@ class GatewaySession {
   ///     endpoint through STUN.
   [[nodiscard]] virtual auto map_udp(std::uint16_t port, const StopToken& stop)
       -> Expected<SocketEndpoint, GatewayError> = 0;
+  /// @brief Asks the gateway to forward one public UDP port to another port on
+  /// this host, blocking until it answers.
+  ///
+  /// For when the public port of the same number already serves another device.
+  /// The stock session refuses a public port the gateway says it forwards to
+  /// another device, which some gateways would otherwise take from it. The
+  /// default passes equal ports to map_udp() and refuses others.
+  ///
+  /// @param port The local UDP port. Must not be 0.
+  /// @param public_port The public port to ask for. Must not be 0.
+  /// @param stop Cancels the wait when stopped.
+  /// @return The public address and port that now reach the socket; lasts like
+  ///     the mapping of map_udp().
+  /// @retval GatewayError::network The gateway refused the mapping, forwards
+  ///     that public port to another device, or would not report its public
+  ///     address.
+  /// @retval GatewayError::unavailable The session has been closed or cannot
+  ///     map unequal ports.
+  /// @retval GatewayError::invalid_response As for map_udp().
+  /// @retval GatewayError::cancelled The stop token was stopped.
+  /// @retval GatewayError::timeout The gateway did not answer in time.
+  [[nodiscard]] virtual auto map_udp_from(std::uint16_t port,
+                                          std::uint16_t public_port,
+                                          const StopToken& stop)
+      -> Expected<SocketEndpoint, GatewayError> {
+    if (port != public_port) return unexpected(GatewayError::unavailable);
+    return map_udp(port, stop);
+  }
   /// @brief Removes every mapping made through this session and ends it,
   /// blocking until the gateway answers.
   ///

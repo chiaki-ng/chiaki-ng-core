@@ -24,6 +24,20 @@
 
 namespace libchiaking::net::nat::stun {
 
+/// @brief Whether a mapped public address could be reached from the internet.
+///
+/// A STUN server or a router behind another NAT reports its own private,
+/// carrier-grade NAT or loopback address, which a console elsewhere cannot
+/// reach.
+///
+/// @param address The reported address.
+/// @return False for unspecified, loopback and private addresses.
+constexpr auto publicly_reachable(const platform::IpAddress& address) noexcept
+    -> bool {
+  return !address.is_unspecified() && !address.is_loopback() &&
+         !address.is_private();
+}
+
 /// @brief The STUN magic cookie at header offset 4 (RFC 8489 section 5).
 inline constexpr std::uint32_t magic_cookie = 0x2112a442;
 /// @brief The magic cookie as its four big-endian wire bytes.

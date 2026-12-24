@@ -222,6 +222,20 @@ class Surroundings {
   ///
   /// @param guessing The new choice.
   void use_port_guessing(Kakusan::PortGuessing guessing);
+  /// @brief Chooses the network for later sessions and visits.
+  ///
+  /// Takes the network settings lock briefly. Has no effect when a transport
+  /// factory was lent.
+  ///
+  /// @param network The network to use, or null for the platform's own.
+  void use_network(std::shared_ptr<platform::NetworkProvider> network);
+  /// @brief Chooses the forwarded ports for later sessions and visits.
+  ///
+  /// Takes the network settings lock briefly. Has no effect when a transport
+  /// factory was lent.
+  ///
+  /// @param ports Lists the ports, or empty for none.
+  void use_forwarded_ports(ForwardedPorts ports);
   /// @brief Makes the transport source for a new session or visit.
   ///
   /// With a lent factory the result borrows it. Otherwise it builds a UDP
@@ -296,6 +310,10 @@ class Surroundings {
     /// @brief When a new session or visit offers guessed public ports.
     net::nat::ice::PortGuessing guessing{
         net::nat::ice::PortGuessing::automatic};
+    /// @brief Used in place of network when not null.
+    std::shared_ptr<platform::NetworkProvider> chosen{};
+    /// @brief Lists the ports the router forwards; may be empty.
+    ForwardedPorts forwarded_ports{};
   };
 
   /// @brief Stores the assembled parts; reached only through assemble().

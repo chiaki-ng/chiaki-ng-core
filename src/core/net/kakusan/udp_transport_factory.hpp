@@ -4,7 +4,9 @@
 /// services they share, and the poller that waits on all their sockets.
 #pragma once
 
+#include "libchiaking/detail/kakusan/forwarded_port.hpp"
 #include "libchiaking/detail/secret_array.hpp"
+#include "libchiaking/platform/diagnostics/provider.hpp"
 #include "libchiaking/platform/byte_units.hpp"
 #include "libchiaking/platform/crypto/provider.hpp"
 #include "libchiaking/platform/net/provider.hpp"
@@ -54,6 +56,8 @@ struct UdpTransportDependencies {
   platform::SecureRandomProvider& random;
   /// @brief Opens DTLS associations; must be set.
   DatagramSecurityFactory security;
+  /// @brief Receives a line at each step of finding a path; may be null.
+  platform::DiagnosticsProvider* log{nullptr};
 };
 
 /// @brief How UDP spoke transports gather.
@@ -64,10 +68,14 @@ struct UdpTransportConfig {
   bool enable_ipv6{false};
   /// @brief When to ask for port guesses.
   nat::ice::PortGuessing guessing{nat::ice::PortGuessing::automatic};
+  /// @brief Lists the ports the router forwards; may be empty.
+  libchiaking::kakusan::ForwardedPorts forwarded_ports{};
 };
 
 /// @brief Longest single wait, in microseconds: 60 seconds.
 inline constexpr std::uint64_t max_wait_us = 60'000'000;
+/// @brief How often an unfinished search for a path is logged: 5 seconds.
+inline constexpr std::uint64_t search_report_interval_us = 5'000'000;
 
 /// @brief How a wait ended.
 enum class WaitResult : std::uint8_t {
@@ -392,6 +400,58 @@ class UdpTransportFactory final : public SpokeTransportFactory {
     static auto normalise(platform::SocketEndpoint endpoint) noexcept
         -> platform::SocketEndpoint;
 
+    /// @brief How many of a side's candidates are private and public.
+    struct Offer {
+      /// @brief Candidates on private addresses.
+      std::size_t nearby{};
+      /// @brief Candidates on public addresses.
+      std::size_t outside{};
+      /// @brief The public candidates' ports, separated by spaces.
+      std::string ports;
+    };
+
+    /// @brief What crossed the sockets while a path was being looked for.
+    struct Search {
+      /// @brief Datagrams handed to a socket.
+      std::uint64_t sent{};
+      /// @brief Datagrams a socket refused.
+      std::uint64_t refused{};
+      /// @brief Datagrams heard from a STUN server.
+      std::uint64_t servers{};
+      /// @brief Datagrams heard from anywhere else.
+      std::uint64_t peer{};
+      /// @brief The last send failure.
+      std::optional<platform::NetError> error;
+    };
+
+    /// @brief Counts a side's candidates.
+    ///
+    /// @param side The side's ICE parameters.
+    /// @return The counts and public ports.
+    static auto offer_of(const nat::ice::Parameters& side) -> Offer;
+
+    /// @brief Writes one line to the log, if there is one.
+    ///
+    /// @param severity How serious it is.
+    /// @param text What happened, without addresses.
+    void report(platform::LogSeverity severity, std::string_view text) const;
+
+    /// @brief Logs a side's candidates.
+    ///
+    /// @param whose Whose they are.
+    /// @param offer Their counts.
+    void report_offer(std::string_view whose, const Offer& offer) const;
+
+    /// @brief Logs the search so far.
+    ///
+    /// @param severity How serious it is.
+    /// @param state What the search has come to.
+    void report_search(platform::LogSeverity severity,
+                       std::string_view state) const;
+
+    /// @brief Logs the search every few seconds while it lasts.
+    void follow_search();
+
     /// @brief Advances the transport's clock.
     ///
     /// @param now_us The current time; never moves backwards.
@@ -402,7 +462,21 @@ class UdpTransportFactory final : public SpokeTransportFactory {
     /// @return True when established with consent, not failed or closed.
     auto usable() const noexcept -> bool;
 
-    /// @brief Binds one socket per chosen address on an ephemeral port, with
+    /// @brief Binds a socket to the first forwarded port that is free, or to an
+    /// ephemeral port when there is none.
+    ///
+    /// @param socket The socket to bind.
+    /// @param address The local address to bind it to.
+    /// @param forwarded The forwarded ports to try, in order.
+    /// @return Whether it is bound, and the forwarded port's public address
+    ///     when it got one.
+    [[nodiscard]] static auto bind_socket(
+        platform::UdpSocket& socket, const platform::IpAddress& address,
+        std::span<const libchiaking::kakusan::ForwardedPort> forwarded)
+        -> std::optional<std::optional<platform::SocketEndpoint>>;
+
+    /// @brief Binds one socket per chosen address, the most preferred IPv4 one
+    /// on a forwarded port when one is free and the rest on ephemeral ports, with
     /// don't-fragment where supported and a 1 MiB receive buffer.
     ///
     /// @return The agent's bases, preference descending.
@@ -480,6 +554,10 @@ class UdpTransportFactory final : public SpokeTransportFactory {
     bool enable_ipv6_{};
     /// @brief When to ask for port guesses.
     nat::ice::PortGuessing guessing_{nat::ice::PortGuessing::automatic};
+    /// @brief Lists the ports the router forwards; may be empty.
+    libchiaking::kakusan::ForwardedPorts forwarded_ports_;
+    /// @brief Receives a line at each step; may be null.
+    platform::DiagnosticsProvider* log_;
     /// @brief The shared poller.
     std::shared_ptr<SocketRegistry> registry_;
     /// @brief The side served.
@@ -498,6 +576,10 @@ class UdpTransportFactory final : public SpokeTransportFactory {
     SecretArray<receive_buffer_size> buffer_;
     /// @brief The peer's certificate digest.
     Digest256 remote_digest_{};
+    /// @brief What crossed the sockets so far.
+    Search search_;
+    /// @brief When the search is next logged.
+    std::uint64_t report_due_us_{};
     /// @brief The latest time seen.
     std::uint64_t now_us_{};
     /// @brief The socket the next read starts at.

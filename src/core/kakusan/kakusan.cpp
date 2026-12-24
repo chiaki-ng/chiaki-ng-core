@@ -35,6 +35,14 @@ void Kakusan::use_port_guessing(PortGuessing guessing) {
   surroundings_->use_port_guessing(guessing);
 }
 
+void Kakusan::use_network(std::shared_ptr<platform::NetworkProvider> network) {
+  surroundings_->use_network(std::move(network));
+}
+
+void Kakusan::use_forwarded_ports(ForwardedPorts ports) {
+  surroundings_->use_forwarded_ports(std::move(ports));
+}
+
 auto Kakusan::this_device() const noexcept -> const DeviceIdentity& {
   return surroundings_->identity();
 }

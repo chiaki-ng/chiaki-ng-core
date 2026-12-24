@@ -40,6 +40,8 @@ class FakeUpnp {
       answers_ = {gateway_device};
       contacted_.clear();
       devices_ = 0;
+      taken_.clear();
+      mapped_.clear();
     }
     changed_.notify_all();
     deleted_ = 0;
@@ -69,6 +71,16 @@ class FakeUpnp {
   void answer_search_with(std::vector<const char*> types) {
     pf::Lock lock{mutex_};
     answers_ = std::move(types);
+  }
+
+  void serve_another_device_on(std::string port) {
+    pf::Lock lock{mutex_};
+    taken_.push_back(std::move(port));
+  }
+
+  auto mapped() -> std::vector<std::string> {
+    pf::Lock lock{mutex_};
+    return mapped_;
   }
 
   auto contacted() -> std::vector<std::string> {
@@ -167,7 +179,6 @@ class FakeUpnp {
                         const char* description, const char* protocol,
                         const char* remote, const char* duration) -> int {
     EXPECT_STREQ(service, "test-service");
-    EXPECT_STREQ(external, internal);
     EXPECT_STREQ(client, "192.0.2.10");
     EXPECT_STREQ(description, "Chiaki Streaming");
     EXPECT_STREQ(protocol, "UDP");
@@ -177,6 +188,16 @@ class FakeUpnp {
     entered_ = true;
     changed_.notify_all();
     changed_.wait(lock, [this] { return !block_mapping_; });
+    mapped_.push_back(std::string{external} + ">" + internal);
+    return 0;
+  }
+
+  auto port_mapping(const char* port, const char* protocol, char* client)
+      -> int {
+    EXPECT_STREQ(protocol, "UDP");
+    pf::Lock lock{mutex_};
+    if (std::ranges::find(taken_, port) == taken_.end()) return 714;
+    std::strcpy(client, "192.0.2.77");
     return 0;
   }
 
@@ -214,6 +235,8 @@ class FakeUpnp {
   unsigned freed_{};
   std::vector<const char*> answers_{gateway_device};
   std::vector<std::string> contacted_;
+  std::vector<std::string> taken_;
+  std::vector<std::string> mapped_;
   std::atomic<int> devices_{};
   std::atomic<unsigned> deleted_{};
   std::atomic<int> external_result_{};
@@ -324,6 +347,23 @@ TEST_F(MiniupnpcGateway, RemovesEachMappingOnceWhenClosedAndRefusesNewOnes) {
     EXPECT_FALSE(gateway.value()->map_udp(40002, {}));
   }
   EXPECT_TRUE(upnp.wait_freed(1));
+}
+
+TEST_F(MiniupnpcGateway, MapsAnotherPublicPortWithoutTakingOneInUse) {
+  upnp.serve_another_device_on("9298");
+  auto gateway = provider->discover({});
+  ASSERT_TRUE(gateway);
+  const auto taken = gateway.value()->map_udp_from(9298, 9298, {});
+  ASSERT_FALSE(taken);
+  EXPECT_EQ(taken.error(), pf::GatewayError::network);
+  EXPECT_TRUE(upnp.mapped().empty());
+  const auto moved = gateway.value()->map_udp_from(9298, 9308, {});
+  ASSERT_TRUE(moved);
+  EXPECT_EQ(moved.value().port, 9308);
+  EXPECT_EQ(upnp.mapped(), (std::vector<std::string>{"9308>9298"}));
+  EXPECT_FALSE(gateway.value()->map_udp_from(9298, 0, {}));
+  EXPECT_TRUE(gateway.value()->close());
+  EXPECT_EQ(upnp.deleted(), 1U);
 }
 
 TEST_F(MiniupnpcGateway, ReportsANetworkErrorWhenTheExternalAddressFails) {
@@ -448,6 +488,14 @@ int UPNP_AddPortMapping(const char*, const char* service, const char* external,
   return gateway_test::FakeUpnp::instance().add_port_mapping(
       service, external, internal, client, description, protocol, remote,
       duration);
+}
+
+int UPNP_GetSpecificPortMappingEntry(const char*, const char*, const char* port,
+                                     const char* protocol, const char*,
+                                     char* client, char*, char*, char*,
+                                     char*) {
+  return gateway_test::FakeUpnp::instance().port_mapping(port, protocol,
+                                                         client);
 }
 
 int UPNP_GetExternalIPAddress(const char*, const char*, char* address) {

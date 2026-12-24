@@ -1,5 +1,6 @@
 #include "src/core/net/nat/ice/agent.hpp"
 
+#include "src/core/net/nat/ice/candidate_policy.hpp"
 #include "libchiaking/detail/secret_array.hpp"
 #include "src/core/utils/bytes/endian.hpp"
 #include "src/core/utils/text/hex.hpp"
@@ -151,6 +152,7 @@ auto Agent::initialise(AgentConfig config) -> Result<void> {
     host.priority = host_priority(index);
     host.foundation = "h" + std::to_string(state.address_index);
     locals_.push_back(std::move(host));
+    offer_forwarded(index);
   }
 
   guessing_ = config.guessing;
@@ -163,11 +165,29 @@ auto Agent::initialise(AgentConfig config) -> Result<void> {
   return {};
 }
 
+void Agent::offer_forwarded(std::size_t base) {
+  const auto& state = bases_[base];
+  const auto& seen = state.base.forwarded;
+  if (!seen || !same_family(state.base.local, *seen) ||
+      *seen == state.base.local || !usable_reflexive(state.base.local, *seen))
+    return;
+  LocalCandidate candidate;
+  candidate.type = CandidateType::server_reflexive;
+  candidate.endpoint = *seen;
+  candidate.base = base;
+  candidate.forwarded = true;
+  candidate.priority =
+      candidate_priority(reflexive_type_preference, state.local_preference);
+  candidate.foundation = "f" + std::to_string(state.address_index);
+  locals_.push_back(std::move(candidate));
+}
+
 void Agent::start_gathering(std::uint64_t now_us) {
   for (std::size_t base = 0; base < bases_.size(); ++base) {
     for (std::size_t server = 0; server < servers_.size(); ++server) {
       if (lifecycle_.failed()) return;
-      if (same_family(bases_[base].base.local, servers_[server]))
+      if (same_family(bases_[base].base.local, servers_[server]) &&
+          CandidatePolicy::meets_servers(bases_[base].base.local.address))
         start_server_query(TransactionKind::gather, base, server, 0, now_us);
     }
   }
@@ -200,7 +220,7 @@ void Agent::finish_gathering(std::uint64_t now_us) {
         local.foundation, local.priority, local.endpoint, local.type, {}};
     if (local.type == CandidateType::server_reflexive) {
       candidate.related = bases_[local.base].base.local;
-      local.refreshing = true;
+      local.refreshing = !local.forwarded;
       local.refresh_at_us = now_us + mapping_refresh_us;
     }
     gathered.push_back(std::move(candidate));
@@ -223,11 +243,13 @@ void Agent::finish_gathering(std::uint64_t now_us) {
 
 auto Agent::wants_guesses() const noexcept -> bool {
   for (const auto& local : locals_) {
-    if (local.type != CandidateType::server_reflexive) continue;
+    if (local.type != CandidateType::server_reflexive || local.forwarded)
+      continue;
     if (guessing_ == PortGuessing::forced) return true;
     const auto moved =
         std::ranges::any_of(locals_, [&](const LocalCandidate& other) {
           return other.type == CandidateType::server_reflexive &&
+                 !other.forwarded &&
                  other.base == local.base &&
                  other.endpoint.address == local.endpoint.address &&
                  other.endpoint.port != local.endpoint.port;
@@ -819,7 +841,12 @@ void Agent::handle_server_response(
     Transaction transaction, std::optional<platform::SocketEndpoint> mapped,
     std::uint64_t now_us) {
   if (transaction.kind == TransactionKind::gather) {
-    if (mapped) learn_reflexive(transaction.base, transaction.server, *mapped);
+    if (mapped) {
+      learn_reflexive(transaction.base, transaction.server, *mapped);
+      if (stun::publicly_reachable(mapped->address))
+        gathering_deadline_us_ =
+            std::min(gathering_deadline_us_, now_us + gathering_grace_us);
+    }
     const auto pending =
         std::any_of(transactions_.begin(), transactions_.end(),
                     [](const Transaction& other) {
@@ -829,7 +856,9 @@ void Agent::handle_server_response(
     return;
   }
   if (!mapped || nominated_ || transaction.candidate >= locals_.size()) return;
-  if (locals_[transaction.candidate].endpoint != *mapped) stop(Error::no_path);
+  if (locals_[transaction.candidate].endpoint != *mapped &&
+      !lifecycle_.connected())
+    stop(Error::no_path);
 }
 
 void Agent::handle_check_response(Transaction transaction, bool symmetric,

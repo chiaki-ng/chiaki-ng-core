@@ -52,12 +52,27 @@ TEST_P(IceGathering, AddsAServerReflexiveCandidateBehindANat) {
                    {stun_server(), dead_server()});
   ASSERT_TRUE(gather_peer(sim, peer));
   EXPECT_EQ(gathered_at(sim, peer),
-            libchiaking::net::kakusan::gathering_timeout_us);
+            2 * latency_us + libchiaking::net::nat::ice::gathering_grace_us);
   const auto ice = gathered(sim, peer);
   ASSERT_EQ(ice.candidates().size(), 2U);
   EXPECT_EQ(ice.candidates()[1].type, CandidateType::server_reflexive);
   EXPECT_EQ(ice.candidates()[1].related, at(ipv4(192, 168, 1, 10), 5000));
   EXPECT_EQ(ice.candidates()[1].endpoint.address, ipv4(203, 0, 113, 10));
+}
+
+TEST_P(IceGathering, KeepsWaitingAfterAServerReportsAPrivateAddress) {
+  Simulation sim{crypto, seed()};
+  sim.network().add_stun_server(stun_server(), true);
+  sim.network().add_stun_server(dead_server(), false);
+  const auto nat =
+      sim.network().add_nat(NatKind::port_restricted, ipv4(10, 0, 0, 10));
+  const auto peer =
+      sim.add_peer(TransportRole::host,
+                   {PeerSocket{at(ipv4(192, 168, 1, 10), 5000), nat, 0}},
+                   {stun_server(), dead_server()});
+  ASSERT_TRUE(gather_peer(sim, peer));
+  EXPECT_EQ(gathered_at(sim, peer),
+            libchiaking::net::kakusan::gathering_timeout_us);
 }
 
 TEST_P(IceGathering, FinishesOnceEveryUsableServerAnswered) {

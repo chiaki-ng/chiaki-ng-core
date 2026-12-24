@@ -95,6 +95,16 @@ class Network {
   void set_binding_timeout(std::uint64_t timeout_us) noexcept {
     binding_timeout_us_ = timeout_us;
   }
+  /// @brief Forwards a public port of a NAT to an inside address.
+  ///
+  /// @param nat The NAT.
+  /// @param external_port Its public port.
+  /// @param internal Where the port leads.
+  void forward(std::size_t nat, std::uint16_t external_port,
+               const libchiaking::platform::SocketEndpoint& internal) {
+    nats_[nat].forwards.push_back(Forward{external_port, internal, {}});
+  }
+
   void set_cut(bool cut) noexcept { cut_ = cut; }
 
   void rebind(std::size_t nat) {
@@ -192,11 +202,23 @@ class Network {
         permissions;
   };
 
+  /// @brief A public port a NAT always passes on to one inside address.
+  struct Forward {
+    /// @brief The public port.
+    std::uint16_t external_port{};
+    /// @brief Where it leads.
+    libchiaking::platform::SocketEndpoint internal;
+    /// @brief Who came in through it; answers to them leave through it too.
+    std::vector<libchiaking::platform::SocketEndpoint> visitors;
+  };
+
   struct Nat {
     NatKind kind{NatKind::none};
     libchiaking::platform::IpAddress public_address;
     std::uint16_t next_port{};
     std::vector<Mapping> mappings;
+    /// @brief The ports it forwards.
+    std::vector<Forward> forwards{};
   };
 
   struct Server {
@@ -251,6 +273,12 @@ class Network {
       -> libchiaking::platform::SocketEndpoint {
     auto& nat = nats_[index];
     if (nat.kind == NatKind::none) return internal;
+    for (const auto& forward : nat.forwards) {
+      if (forward.internal == internal &&
+          std::ranges::find(forward.visitors, remote) != forward.visitors.end())
+        return libchiaking::platform::SocketEndpoint{nat.public_address,
+                                                     forward.external_port};
+    }
     const auto stale = [&](const Mapping& mapping) {
       return !live(mapping.last_us, now_us);
     };
@@ -349,9 +377,21 @@ class Network {
         return;
       }
     }
-    for (const auto& nat : nats_) {
+    for (auto& nat : nats_) {
       if (nat.kind == NatKind::none || nat.public_address != packet.to.address)
         continue;
+      for (auto& forward : nat.forwards) {
+        if (forward.external_port != packet.to.port) continue;
+        for (std::size_t handle = 0; handle < sockets_.size(); ++handle) {
+          if (!sockets_[handle].nat || &nats_[*sockets_[handle].nat] != &nat ||
+              sockets_[handle].local != forward.internal)
+            continue;
+          forward.visitors.push_back(packet.from);
+          deliveries.push_back(
+              Delivery{handle, packet.from, std::move(packet.bytes)});
+          return;
+        }
+      }
       for (const auto& mapping : nat.mappings) {
         if (mapping.external_port != packet.to.port ||
             !admits(nat.kind, mapping, packet.from, now_us))

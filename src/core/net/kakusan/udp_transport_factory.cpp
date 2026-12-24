@@ -141,6 +141,8 @@ UdpTransportFactory::UdpSpokeTransport::UdpSpokeTransport(
       stun_servers_(config.stun_servers),
       enable_ipv6_(config.enable_ipv6),
       guessing_(config.guessing),
+      forwarded_ports_(config.forwarded_ports),
+      log_(dependencies.log),
       registry_(std::move(registry)),
       role_(role) {}
 
@@ -153,6 +155,15 @@ auto UdpTransportFactory::UdpSpokeTransport::gather(
   started_ = true;
   observe(now_us);
   auto bases = bind_sockets();
+  report(platform::LogSeverity::info,
+         "gathering on " + std::to_string(bases.size()) + " socket(s), " +
+             std::to_string(std::ranges::count_if(
+                 bases,
+                 [](const nat::ice::Base& base) {
+                   return base.forwarded.has_value();
+                 })) +
+             " forwarded, " + std::to_string(stun_servers_.size()) +
+             " address server(s)");
   if (bases.empty()) {
     stop(Error::no_path);
     return {};
@@ -186,6 +197,9 @@ auto UdpTransportFactory::UdpSpokeTransport::connect(
   if (!connected) return fail(path_failure(connected.error()));
   remote_digest_ = remote.certificate_digest;
   connected_ = true;
+  report_offer("peer", offer_of(remote.ice));
+  report_due_us_ =
+      timing::Deadline::after_us(now_us_, search_report_interval_us);
   drain_agent();
   return {};
 }
@@ -197,6 +211,7 @@ auto UdpTransportFactory::UdpSpokeTransport::pump(
   if (!failed_ && agent_) {
     read_sockets();
     drive_timers();
+    follow_search();
   }
   while (!pending_.empty()) {
     events.push_back(surfaced(std::move(pending_.front())));
@@ -351,6 +366,55 @@ auto UdpTransportFactory::UdpSpokeTransport::normalise(
   return endpoint;
 }
 
+auto UdpTransportFactory::UdpSpokeTransport::offer_of(
+    const nat::ice::Parameters& side) -> Offer {
+  Offer offer;
+  for (const auto& candidate : side.candidates()) {
+    if (!nat::stun::publicly_reachable(candidate.endpoint.address)) {
+      ++offer.nearby;
+      continue;
+    }
+    ++offer.outside;
+    offer.ports += ' ' + std::to_string(candidate.endpoint.port);
+  }
+  return offer;
+}
+
+void UdpTransportFactory::UdpSpokeTransport::report(
+    platform::LogSeverity severity, std::string_view text) const {
+  if (log_ != nullptr)
+    log_->write({severity, "Kakusan path: " + std::string{text}});
+}
+
+void UdpTransportFactory::UdpSpokeTransport::report_offer(
+    std::string_view whose, const Offer& offer) const {
+  report(platform::LogSeverity::info,
+         std::string{whose} + " addresses: " + std::to_string(offer.nearby) +
+             " private, " + std::to_string(offer.outside) +
+             " public, public ports" +
+             (offer.ports.empty() ? " none" : offer.ports));
+}
+
+void UdpTransportFactory::UdpSpokeTransport::report_search(
+    platform::LogSeverity severity, std::string_view state) const {
+  report(severity,
+         std::string{state} + "; sent " + std::to_string(search_.sent) +
+             ", refused " + std::to_string(search_.refused) +
+             (search_.error ? " with error " +
+                                  std::to_string(
+                                      static_cast<int>(*search_.error))
+                            : std::string{}) +
+             ", heard " + std::to_string(search_.peer) + " from the peer and " +
+             std::to_string(search_.servers) + " from address servers");
+}
+
+void UdpTransportFactory::UdpSpokeTransport::follow_search() {
+  if (!connected_ || securing_ || failed_ || now_us_ < report_due_us_) return;
+  report_due_us_ =
+      timing::Deadline::after_us(now_us_, search_report_interval_us);
+  report_search(platform::LogSeverity::info, "still looking");
+}
+
 void UdpTransportFactory::UdpSpokeTransport::observe(
     std::uint64_t now_us) noexcept {
   now_us_ = std::max(now_us_, now_us);
@@ -361,17 +425,38 @@ auto UdpTransportFactory::UdpSpokeTransport::usable() const noexcept -> bool {
          agent_->consent();
 }
 
+auto UdpTransportFactory::UdpSpokeTransport::bind_socket(
+    platform::UdpSocket& socket, const platform::IpAddress& address,
+    std::span<const libchiaking::kakusan::ForwardedPort> forwarded)
+    -> std::optional<std::optional<platform::SocketEndpoint>> {
+  for (const auto& port : forwarded) {
+    if (port.local != 0 &&
+        socket.bind(platform::SocketEndpoint{address, port.local}))
+      return std::optional{port.seen};
+  }
+  if (!socket.bind(platform::SocketEndpoint{address, 0})) return std::nullopt;
+  return std::optional<platform::SocketEndpoint>{};
+}
+
 auto UdpTransportFactory::UdpSpokeTransport::bind_sockets()
     -> std::vector<nat::ice::Base> {
   std::vector<nat::ice::Base> bases;
   const auto capabilities = network_.capabilities();
   const auto addresses = select_addresses(network_.interfaces(), enable_ipv6_);
+  auto forwarded = forwarded_ports_
+                       ? forwarded_ports_()
+                       : std::vector<libchiaking::kakusan::ForwardedPort>{};
   for (std::size_t rank = 0; rank < addresses.size(); ++rank) {
     const auto& address = addresses[rank];
     auto created = network_.sockets().create_udp_socket(address);
     if (!created || !created.value()) continue;
     auto socket = std::move(created).value();
-    if (!socket->bind(platform::SocketEndpoint{address, 0})) {
+    const auto bound = bind_socket(
+        *socket, address,
+        address.is_ipv4() ? std::span<const libchiaking::kakusan::ForwardedPort>{
+                                forwarded}
+                          : std::span<const libchiaking::kakusan::ForwardedPort>{});
+    if (!bound) {
       static_cast<void>(socket->close());
       continue;
     }
@@ -391,7 +476,8 @@ auto UdpTransportFactory::UdpSpokeTransport::bind_sockets()
     const auto id = static_cast<nat::ice::SocketId>(sockets_.size() + 1);
     bases.push_back(nat::ice::Base{
         id, platform::SocketEndpoint{address, local.value().port},
-        static_cast<std::uint16_t>(max_local_addresses - rank)});
+        static_cast<std::uint16_t>(max_local_addresses - rank), *bound});
+    if (address.is_ipv4()) forwarded.clear();
     registry_->attach(*socket);
     sockets_.push_back(Bound{id, std::move(socket)});
   }
@@ -433,6 +519,8 @@ void UdpTransportFactory::UdpSpokeTransport::on_datagram(
     nat::ice::SocketId socket, const platform::SocketEndpoint& source,
     std::span<const std::byte> bytes) {
   if (nat::stun::Message::recognises(bytes)) {
+    ++(std::ranges::contains(stun_servers_, source) ? search_.servers
+                                                    : search_.peer);
     outgoing_.clear();
     agent_->receive(socket, source, bytes, now_us_, outgoing_);
     transmit();
@@ -473,6 +561,7 @@ void UdpTransportFactory::UdpSpokeTransport::drain_agent() {
     if (!event) return;
     if (auto* gathered = std::get_if<nat::ice::event::Gathered>(&*event)) {
       gathered_ = true;
+      report_offer("own", offer_of(gathered->local));
       pending_.push_back(transport_event::Gathered{TransportDescription{
           std::move(gathered->local), security_->certificate_digest()}});
     } else if (std::holds_alternative<nat::ice::event::Nominated>(*event)) {
@@ -488,6 +577,7 @@ void UdpTransportFactory::UdpSpokeTransport::on_nominated() {
   if (securing_) return;
   if (!connected_) return stop(Error::internal);
   pending_.push_back(transport_event::Nominated{});
+  report_search(platform::LogSeverity::info, "found");
   securing_ = true;
   after_security(security_->start(remote_digest_, now_us_));
 }
@@ -498,6 +588,7 @@ void UdpTransportFactory::UdpSpokeTransport::after_security(
   flush_security();
   if (!established_ && security_->established()) {
     established_ = true;
+    report(platform::LogSeverity::info, "path secured");
     pending_.push_back(transport_event::Established{});
   }
   while (auto record = security_->take_record())
@@ -520,8 +611,13 @@ void UdpTransportFactory::UdpSpokeTransport::send_on_path(
 
 void UdpTransportFactory::UdpSpokeTransport::transmit() {
   for (auto& packet : outgoing_) {
-    if (auto* socket = find_socket(packet.socket))
-      static_cast<void>(socket->send_to(packet.bytes, packet.remote));
+    auto* socket = find_socket(packet.socket);
+    if (socket == nullptr) continue;
+    ++search_.sent;
+    if (const auto sent = socket->send_to(packet.bytes, packet.remote); !sent) {
+      ++search_.refused;
+      search_.error = sent.error();
+    }
   }
   outgoing_.clear();
 }
@@ -536,6 +632,8 @@ auto UdpTransportFactory::UdpSpokeTransport::find_socket(
 
 void UdpTransportFactory::UdpSpokeTransport::stop(Error error) {
   if (failed_ || closed_) return;
+  report_search(platform::LogSeverity::warning,
+                "lost, error " + std::to_string(static_cast<int>(error)));
   if (security_ && agent_) flush_security();
   failed_ = true;
   pending_.push_back(transport_event::Failed{error});

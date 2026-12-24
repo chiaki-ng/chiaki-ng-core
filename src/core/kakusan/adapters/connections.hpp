@@ -8,8 +8,10 @@
 #include "libchiaking/platform/net/provider.hpp"
 #include "libchiaking/platform/runtime/random_provider.hpp"
 #include "src/core/net/kakusan/peer_link.hpp"
+#include "libchiaking/detail/kakusan/forwarded_port.hpp"
 #include "src/core/net/kakusan/udp_transport_factory.hpp"
 
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -45,13 +47,21 @@ class Connections {
   /// @param stun_servers The STUN servers, as `host` or `host:port`; may be
   ///     empty, when only local addresses are offered.
   /// @param guessing When guessed public ports are offered to the peer.
+  /// @param kept Kept alive as long as this object, for a network it shares;
+  ///     may be null.
+  /// @param forwarded_ports Lists the ports the router forwards; may be empty.
+  /// @param log Receives a line at each step of finding a path; may be null,
+  ///     otherwise must outlive this object.
   Connections(platform::CryptoProvider& crypto,
               platform::SecureDatagramProvider& secure_datagram,
               platform::NetworkProvider& network,
               platform::SecureRandomProvider& random,
               std::span<const std::string> stun_servers,
               net::nat::ice::PortGuessing guessing =
-                  net::nat::ice::PortGuessing::automatic);
+                  net::nat::ice::PortGuessing::automatic,
+              std::shared_ptr<platform::NetworkProvider> kept = nullptr,
+              ForwardedPorts forwarded_ports = {},
+              platform::DiagnosticsProvider* log = nullptr);
   /// @brief Uses a factory owned by someone else.
   ///
   /// @param borrowed The factory; must outlive this object.
@@ -71,6 +81,8 @@ class Connections {
   }
 
  private:
+  /// @brief The shared network, held until the factory is gone.
+  std::shared_ptr<platform::NetworkProvider> kept_;
   /// @brief The owned UDP factory; empty when a factory is borrowed.
   std::optional<net::kakusan::UdpTransportFactory> udp_;
   /// @brief The factory in use: the owned one or the borrowed one, never

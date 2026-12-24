@@ -38,7 +38,27 @@ class CandidatePolicy {
     return address.ipv6_bytes()[0] != ipv6_multicast_first_byte;
   }
 
+  /// @brief Whether a STUN server could be reached from a local address.
+  ///
+  /// @param address The local address.
+  /// @return False in 198.18.0.0/15, which RFC 2544 keeps off the internet and
+  ///     frontends give to links they carry themselves.
+  static constexpr auto meets_servers(const platform::IpAddress& address)
+      noexcept -> bool {
+    if (!address.is_ipv4()) return true;
+    const auto bytes = address.ipv4_bytes();
+    return bytes[0] != ipv4_benchmark_first_octet ||
+           (bytes[1] & ipv4_benchmark_second_mask) !=
+               ipv4_benchmark_second_octet;
+  }
+
  private:
+  /// @brief First octet of 198.18.0.0/15.
+  static constexpr std::uint8_t ipv4_benchmark_first_octet = 198;
+  /// @brief Second octet of 198.18.0.0/15 under its mask.
+  static constexpr std::uint8_t ipv4_benchmark_second_octet = 18;
+  /// @brief The part of the second octet 198.18.0.0/15 fixes.
+  static constexpr std::uint8_t ipv4_benchmark_second_mask = 0xfe;
   /// @brief First octet of 0.0.0.0/8, "this network".
   static constexpr std::uint8_t ipv4_this_network_octet = 0;
   /// @brief First octet of 169.254.0.0/16.

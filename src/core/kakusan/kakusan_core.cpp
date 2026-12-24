@@ -151,13 +151,26 @@ void Surroundings::use_port_guessing(Kakusan::PortGuessing guessing) {
                              : net::nat::ice::PortGuessing::automatic;
 }
 
+void Surroundings::use_network(
+    std::shared_ptr<platform::NetworkProvider> network) {
+  const platform::Lock lock{network_mutex_};
+  if (network_) network_->chosen = std::move(network);
+}
+
+void Surroundings::use_forwarded_ports(ForwardedPorts ports) {
+  const platform::Lock lock{network_mutex_};
+  if (network_) network_->forwarded_ports = std::move(ports);
+}
+
 auto Surroundings::connections() const -> std::unique_ptr<Connections> {
   if (transports_ != nullptr)
     return std::make_unique<Connections>(*transports_);
   const platform::Lock lock{network_mutex_};
   return std::make_unique<Connections>(
-      *crypto_, network_->secure_datagram, network_->network, *random_,
-      network_->stun_servers, network_->guessing);
+      *crypto_, network_->secure_datagram,
+      network_->chosen ? *network_->chosen : network_->network, *random_,
+      network_->stun_servers, network_->guessing, network_->chosen,
+      network_->forwarded_ports, log_);
 }
 
 void Surroundings::log(platform::LogSeverity severity,

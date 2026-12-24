@@ -7,6 +7,7 @@
 #include "libchiaking/platform/net/types.hpp"
 #include "libchiaking/platform/runtime/random_provider.hpp"
 #include "src/core/net/nat/stun/binding_client.hpp"
+#include "src/core/net/nat/stun/message.hpp"
 #include "src/core/net/nat/stun/public_servers.hpp"
 #include "src/core/utils/diagnostics/trace.hpp"
 
@@ -60,20 +61,6 @@ enum class StunAllocationDiscoveryError : std::uint8_t {
   /// @brief Servers resolved but none answered usefully.
   exhausted,
 };
-
-/// @brief Whether a mapped public address could be reached from the internet.
-///
-/// A STUN server or a router behind another NAT reports its own private,
-/// carrier-grade NAT or loopback address, which a console elsewhere cannot
-/// reach.
-///
-/// @param address The reported address.
-/// @return False for unspecified, loopback and private addresses.
-constexpr auto publicly_reachable(const platform::IpAddress& address) noexcept
-    -> bool {
-  return !address.is_unspecified() && !address.is_loopback() &&
-         !address.is_private();
-}
 
 /// @brief What discovery learns that later attempts may reuse: the fetched
 /// lists and the last estimate.

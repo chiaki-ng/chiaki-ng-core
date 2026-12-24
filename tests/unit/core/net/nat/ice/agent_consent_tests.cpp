@@ -148,6 +148,25 @@ TEST_P(IceMappingRefresh, FailsAtTheRefreshWhenTheMappingMoved) {
   EXPECT_FALSE(sim.agent(peer).next_deadline_us());
 }
 
+TEST_P(IceMappingRefresh, KeepsLookingWhenTheMappingMovesAfterThePeerAnswered) {
+  auto made =
+      behind_nat(libchiaking::net::kakusan::mapping_refresh_us + 5 * second);
+  auto& sim = made->sim;
+  const auto peer = made->peer;
+  const auto guest =
+      sim.add_peer(TransportRole::guest,
+                   {public_peer(at(ipv4(198, 51, 100, 9), 7000))}, {});
+  ASSERT_TRUE(gather_peer(sim, guest));
+  const auto guest_ice = gathered(sim, guest);
+  sim.network().rebind(made->nat);
+  sim.network().set_loss_permille(1000);
+  const auto connected_time = sim.now();
+  ASSERT_TRUE(sim.agent(peer).connect(guest_ice, connected_time));
+  sim.run_until(connected_time + 25 * second,
+                [&] { return failure(sim, peer).has_value(); });
+  EXPECT_FALSE(failure(sim, peer));
+}
+
 TEST_P(IceMappingRefresh, FailsWhenTheBindingExpiresBeforeTheRefresh) {
   auto made =
       behind_nat(libchiaking::net::kakusan::mapping_refresh_us - 5 * second);

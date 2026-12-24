@@ -75,5 +75,18 @@ TEST_F(KakusanStunServers, CanChangeWhileKakusanLives) {
   EXPECT_TRUE(stage.pair->host().use_stun_servers({}));
 }
 
+class KakusanNetwork : public PairStageTest {};
+
+TEST_F(KakusanNetwork, CarriesLaterVisitsOnceChosen) {
+  const auto chosen = std::make_shared<libchiaking::testing::InMemoryNetwork>(
+      PairTime::threading(), PairTime::steady());
+  stage.pair->host().use_network(chosen);
+  stage.pair->guest().use_network(chosen);
+  ASSERT_NO_FATAL_FAILURE(stage.verified());
+  ASSERT_NO_FATAL_FAILURE(stage.sit(seat(1)));
+  EXPECT_FALSE(chosen->sent().empty());
+  EXPECT_TRUE(stage.pair->network().sent().empty());
+}
+
 }  // namespace
 }  // namespace kakusan_test

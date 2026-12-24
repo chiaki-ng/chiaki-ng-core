@@ -33,6 +33,9 @@ inline constexpr std::uint64_t max_candidate_priority = 2147483647;
 
 /// @brief Longest candidate gathering runs, in microseconds: 15 seconds.
 inline constexpr std::uint64_t gathering_timeout_us = 15'000'000;
+/// @brief How long gathering waits for the remaining STUN servers once one has
+/// reported a public address, in microseconds: 2 seconds.
+inline constexpr std::uint64_t gathering_grace_us = 2'000'000;
 /// @brief How often server-reflexive mappings are refreshed, in microseconds:
 /// 15 seconds.
 inline constexpr std::uint64_t mapping_refresh_us = 15'000'000;

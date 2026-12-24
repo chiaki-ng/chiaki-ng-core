@@ -14,6 +14,7 @@
 #include "tests/support/enum_printing.hpp"
 #include "tests/support/kakusan/messages.hpp"
 #include "tests/support/kakusan/secure_datagrams.hpp"
+#include "tests/support/log.hpp"
 #include "tests/support/process_threading.hpp"
 #include "tests/support/random.hpp"
 #include "tests/support/net/ice_network.hpp"
@@ -132,11 +133,13 @@ class PathPeer {
         factory(
             kakusan::UdpTransportDependencies{
                 machine, crypto, entropy,
-                test_support::kakusan::SecureDatagrams<Provider>::factory()},
+                test_support::kakusan::SecureDatagrams<Provider>::factory(),
+                &log},
             std::move(config)) {}
 
   test_support::net::SimulatedMachine machine;
   test_support::SeededRandom entropy;
+  test_support::FakeLog log;
   kakusan::UdpTransportFactory factory;
   std::unique_ptr<kakusan::SpokeTransport> transport;
   std::vector<Recorded> events;
@@ -568,6 +571,95 @@ TYPED_TEST_P(UdpTransport, FailsAtTheHostDeadlineFromASymmetricNat) {
                                kakusan::Error::no_path));
   world->run_for(5 * this->second);
   EXPECT_EQ(host.template count<transport_event::Failed>(), 1U);
+}
+
+TYPED_TEST_P(UdpTransport, LogsTheSearchForAPathWithoutAddresses) {
+  auto world = this->world(27);
+  auto& host = world->add_behind(kakusan::TransportRole::host,
+                                 test_support::net::NatKind::port_restricted,
+                                 Addresses::ipv4(198, 51, 100, 21),
+                                 Addresses::ipv4(192, 168, 1, 20));
+  auto& guest = world->add_behind(
+      kakusan::TransportRole::guest, test_support::net::NatKind::symmetric,
+      Addresses::ipv4(203, 0, 113, 31), Addresses::ipv4(10, 0, 0, 31));
+  ASSERT_NO_FATAL_FAILURE(world->connect(host, guest));
+  ASSERT_TRUE(world->run_until(world->now() + 40 * this->second,
+                               [&] { return host.failure().has_value(); }));
+  EXPECT_TRUE(host.log.contains("Kakusan path: gathering on 1 socket(s)"));
+  EXPECT_TRUE(host.log.contains("own addresses: 1 private, "));
+  EXPECT_TRUE(host.log.contains("peer addresses: 1 private, "));
+  EXPECT_TRUE(host.log.contains("still looking; sent "));
+  EXPECT_TRUE(host.log.contains("lost, error "));
+  EXPECT_TRUE(guest.log.contains("still looking; sent "));
+  for (const auto* address : {"198.51.100", "203.0.113", "192.168.", "10.0.0"}) {
+    EXPECT_FALSE(host.log.contains(address));
+    EXPECT_FALSE(guest.log.contains(address));
+  }
+}
+
+TYPED_TEST_P(UdpTransport, MeetsThroughAForwardedPortFromASymmetricNat) {
+  auto world = this->world(3);
+  auto& network = world->network.network();
+  network.add_stun_server(this->stun_server(), true);
+  const auto home = Addresses::ipv4(203, 0, 113, 10);
+  const auto inside = Addresses::ipv4(192, 168, 1, 10);
+  const auto nat =
+      network.add_nat(test_support::net::NatKind::symmetric, home);
+  network.forward(nat, 19299, Addresses::at(inside, 9299));
+  kakusan::UdpTransportConfig config;
+  config.stun_servers.push_back(this->stun_server());
+  config.forwarded_ports = [&] {
+    return std::vector<libchiaking::kakusan::ForwardedPort>{
+        {9299, Addresses::at(home, 19299)}};
+  };
+  auto& host = world->add(kakusan::TransportRole::host,
+                          {Addresses::interface_on("en0", inside)}, nat, config);
+  auto& guest = world->add_behind(
+      kakusan::TransportRole::guest, test_support::net::NatKind::symmetric,
+      Addresses::ipv4(198, 51, 100, 20), Addresses::ipv4(10, 0, 0, 20));
+  ASSERT_NO_FATAL_FAILURE(world->establish(
+      host, guest, libchiaking::net::nat::ice::connectivity_timeout_us));
+  EXPECT_EQ(host.endpoint(), Addresses::at(inside, 9299));
+  EXPECT_TRUE(world->deliver(host, guest, this->pattern(300, 1)));
+  EXPECT_TRUE(world->deliver(guest, host, this->pattern(301, 2)));
+}
+
+TYPED_TEST_P(UdpTransport, GivesEachLinkAForwardedPortOfItsOwn) {
+  auto world = this->world(4);
+  const auto home = Addresses::ipv4(203, 0, 113, 10);
+  const auto inside = Addresses::ipv4(192, 168, 1, 10);
+  kakusan::UdpTransportConfig config;
+  config.forwarded_ports = [&] {
+    return std::vector<libchiaking::kakusan::ForwardedPort>{
+        {9299, Addresses::at(home, 19299)}, {9300, Addresses::at(home, 19300)}};
+  };
+  auto& host = world->add(kakusan::TransportRole::host,
+                          {Addresses::interface_on("en0", inside)},
+                          std::nullopt, config);
+  const auto offered = [&] {
+    host.local.reset();
+    EXPECT_NO_FATAL_FAILURE(world->gather(host));
+    std::vector<std::uint16_t> ports;
+    for (const auto& candidate : host.local->ice.candidates())
+      ports.push_back(candidate.endpoint.port);
+    return ports;
+  };
+  EXPECT_EQ(offered(), (std::vector<std::uint16_t>{9299, 19299}));
+  auto first = std::exchange(
+      host.transport,
+      std::move(host.factory.create(kakusan::TransportRole::host)).value());
+  EXPECT_EQ(offered(), (std::vector<std::uint16_t>{9300, 19300}));
+  auto second = std::exchange(
+      host.transport,
+      std::move(host.factory.create(kakusan::TransportRole::host)).value());
+  const auto crowded = offered();
+  ASSERT_EQ(crowded.size(), 1U);
+  EXPECT_NE(crowded.front(), 9299);
+  EXPECT_NE(crowded.front(), 9300);
+  first.reset();
+  host.transport =
+      std::move(host.factory.create(kakusan::TransportRole::host)).value();
+  EXPECT_EQ(offered(), (std::vector<std::uint16_t>{9299, 19299}));
 }
 
 TYPED_TEST_P(UdpTransport, FailsWithoutDeliveryOnAWrongCertificatePin) {
@@ -1150,6 +1242,9 @@ REGISTER_TYPED_TEST_SUITE_P(
     CarriesRecordsAndMediaWithinTheirLimits,
     MeetsThroughStunBehindPortRestrictedNats,
     FailsAtTheHostDeadlineFromASymmetricNat,
+    LogsTheSearchForAPathWithoutAddresses,
+    MeetsThroughAForwardedPortFromASymmetricNat,
+    GivesEachLinkAForwardedPortOfItsOwn,
     FailsWithoutDeliveryOnAWrongCertificatePin,
     TimesOutTheSecurityHandshakeAfterNomination,
     ReportsNoPathWithoutAUsableInterface,

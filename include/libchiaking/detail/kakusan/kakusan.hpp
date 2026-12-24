@@ -4,6 +4,7 @@
 #pragma once
 
 #include "libchiaking/detail/expected.hpp"
+#include "libchiaking/detail/kakusan/forwarded_port.hpp"
 #include "libchiaking/detail/kakusan/device_identity.hpp"
 #include "libchiaking/detail/kakusan/device_store.hpp"
 #include "libchiaking/detail/kakusan/guest_visit.hpp"
@@ -28,6 +29,7 @@ class ServiceBuilder;
 }  // namespace libchiaking::testing
 
 namespace libchiaking::platform {
+class NetworkProvider;
 class PlatformFactory;
 }
 
@@ -52,8 +54,9 @@ class Surroundings;
 /// Kakusan is a cheap handle; copies refer to the same context. A frontend
 /// gets it from ChiakiNg::kakusan.
 ///
-/// Every member may be called from any thread. use_stun_servers() and
-/// use_port_guessing() take a short lock of their own; read() and
+/// Every member may be called from any thread. use_stun_servers(),
+/// use_port_guessing(), use_network() and use_forwarded_ports() take a short
+/// lock of their own; read() and
 /// recognition take the RememberedDevices lock.
 /// @ingroup api_kakusan
 class Kakusan {
@@ -132,6 +135,28 @@ class Kakusan {
   ///
   /// @param guessing The new choice. PortGuessing::automatic until called.
   void use_port_guessing(PortGuessing guessing);
+  /// @brief Chooses the network later sessions and visits use.
+  ///
+  /// Lets a frontend carry the direct links over a network of its own, such as
+  /// one that also reaches a VPN. Applies to sessions shared and visits joined
+  /// afterwards; ones already running keep the network they started with.
+  ///
+  /// @param network Sockets, interfaces and DNS to use; shared with every
+  ///     session and visit that starts on it. Null goes back to the platform's
+  ///     own network.
+  void use_network(std::shared_ptr<platform::NetworkProvider> network);
+  /// @brief Tells later sessions and visits which ports the router forwards to
+  /// this device.
+  ///
+  /// Each direct link takes the first listed port no other link holds and
+  /// offers its public address to the peer, so a peer gets through even when
+  /// this device's router gives every destination its own public port. A link
+  /// that finds none free uses any port, as without this. Applies to sessions
+  /// shared and visits joined afterwards, which ask again for every link they
+  /// open.
+  ///
+  /// @param ports Lists the forwarded ports, or empty to use none.
+  void use_forwarded_ports(ForwardedPorts ports);
 
   /// @brief This device's Kakusan identity.
   /// @return A reference valid while any copy of this Kakusan lives. Show

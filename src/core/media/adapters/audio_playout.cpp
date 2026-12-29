@@ -156,12 +156,12 @@ auto AudioPlayout::operator=(AudioPlayout&&) noexcept
 
 void AudioPlayout::push(std::span<const std::int16_t> samples) noexcept {
   auto& state = *impl_;
-  const std::uint64_t frames = samples.size() / state.channels;
+  const std::size_t frames = samples.size() / state.channels;
   state.produced.pushed.fetch_add(frames, std::memory_order_relaxed);
-  std::uint64_t used = 0;
+  std::size_t used = 0;
   std::uint64_t dropped = 0;
   while (used < frames) {
-    const auto take = static_cast<std::uint32_t>(std::min<std::uint64_t>(
+    const auto take = static_cast<std::uint32_t>(std::min<std::size_t>(
         block_frames - state.staged_frames, frames - used));
     const auto source = samples.subspan(used * state.channels,
                                         std::size_t{take} * state.channels);

@@ -11,8 +11,6 @@
 
 namespace libchiaking::net::protocol::remote_play {
 
-static_assert(__STDCPP_DEFAULT_NEW_ALIGNMENT__ >= 16);
-
 namespace {
 
 /// @brief Logarithm and power tables for GF(2^8) with the polynomial 0x11d.
@@ -58,6 +56,25 @@ void add_scaled(std::span<std::uint8_t> to, std::span<const std::uint8_t> from,
   if (factor == 0) return;
   for (std::size_t index = 0; index < to.size(); ++index)
     to[index] ^= multiply(factor, from[index]);
+}
+
+void add_region(std::span<std::byte> to, std::span<std::byte> from,
+                std::uint8_t factor) noexcept {
+  // gf-complete can require matching alignment modulo 16. Small regions
+  // may also be shorter than the prefix before the first aligned byte.
+  if constexpr (__STDCPP_DEFAULT_NEW_ALIGNMENT__ < 16) {
+    if (reinterpret_cast<std::uintptr_t>(from.data()) % 16 != 0 ||
+        reinterpret_cast<std::uintptr_t>(to.data()) % 16 != 0) {
+      add_scaled({reinterpret_cast<std::uint8_t*>(to.data()), to.size()},
+                 {reinterpret_cast<const std::uint8_t*>(from.data()),
+                  from.size()},
+                 factor);
+      return;
+    }
+  }
+  galois_w08_region_multiply(reinterpret_cast<char*>(from.data()), factor,
+                             static_cast<int>(from.size()),
+                             reinterpret_cast<char*>(to.data()), 1);
 }
 
 }  // namespace
@@ -183,11 +200,12 @@ auto CauchyFec8Decoder::recover(
     if (slots[k + row]) rows.push_back(row);
 
   if (!lost.empty()) {
+    if (!std::in_range<int>(unit_size))
+      return unexpected(CauchyFec8Error::invalid_size);
     if (rows.size() < lost.size())
       return unexpected(CauchyFec8Error::insufficient_units);
     if (!field_ready() || !solvable(lost, rows, m))
       return unexpected(CauchyFec8Error::singular);
-    const int bytes = static_cast<int>(unit_size);
     // Each picked parity row less its received sources leaves the sum of the
     // lost sources alone
     std::vector<std::vector<std::byte>> remainders;
@@ -196,10 +214,7 @@ auto CauchyFec8Decoder::recover(
       auto& remainder = remainders.emplace_back(*slots[k + row]);
       for (std::size_t source = 0; source < k; ++source) {
         if (!slots[source]) continue;
-        galois_w08_region_multiply(
-            reinterpret_cast<char*>(slots[source]->data()),
-            coefficient(row, source, m), bytes,
-            reinterpret_cast<char*>(remainder.data()), 1);
+        add_region(remainder, *slots[source], coefficient(row, source, m));
       }
     }
     for (std::size_t index = 0; index < lost.size(); ++index) {
@@ -207,9 +222,7 @@ auto CauchyFec8Decoder::recover(
       for (std::size_t row = 0; row < picked_.size(); ++row) {
         const std::uint8_t factor = inverse_[index * lost.size() + row];
         if (factor == 0) continue;
-        galois_w08_region_multiply(
-            reinterpret_cast<char*>(remainders[row].data()), factor, bytes,
-            reinterpret_cast<char*>(rebuilt.data()), 1);
+        add_region(rebuilt, remainders[row], factor);
       }
     }
     // Past 256 units, where the coefficients come from captured frames, a
@@ -220,10 +233,7 @@ auto CauchyFec8Decoder::recover(
     if (k + m > field_size && spare != rows.end()) {
       std::vector<std::byte> check(unit_size);
       for (std::size_t source = 0; source < k; ++source)
-        galois_w08_region_multiply(
-            reinterpret_cast<char*>(slots[source]->data()),
-            coefficient(*spare, source, m), bytes,
-            reinterpret_cast<char*>(check.data()), 1);
+        add_region(check, *slots[source], coefficient(*spare, source, m));
       if (check != *slots[k + *spare])
         return unexpected(CauchyFec8Error::inconsistent);
     }

@@ -201,6 +201,34 @@ TEST_F(SessionEnginePump, EndsOnTheFirstErrorWithoutTolerance) {
   EXPECT_TRUE(ended_as(outcome, Ending::session_failed, Cause::invalid_state));
 }
 
+TEST(SessionEngineStatistics, ReportSocketReadsAndAudioLanes) {
+  SessionEngineRig h;
+  const auto initial = h.runner->statistics().link;
+  EXPECT_FALSE(initial.available);
+  EXPECT_EQ(initial.socket_receive_buffer, 0U);
+  EXPECT_EQ(initial.longest_read_gap_us, 0U);
+  EXPECT_EQ(initial.late_reads, 0U);
+  EXPECT_EQ(initial.audio_lane_units[6], 0U);
+
+  auto& wired = h.session->link;
+  wired.available = true;
+  wired.socket_receive_buffer = 262144;
+  wired.longest_read_gap_us = 25000;
+  wired.late_reads = 3;
+  wired.audio_lane_units[0] = 1ULL << 32;
+  wired.audio_lane_units[6] = 7;
+  wired.audio_lane_units.back() = 2;
+  h.streaming();
+  ASSERT_TRUE(h.run().succeeded());
+
+  const auto link = h.runner->statistics().link;
+  EXPECT_TRUE(link.available);
+  EXPECT_EQ(link.socket_receive_buffer, wired.socket_receive_buffer);
+  EXPECT_EQ(link.longest_read_gap_us, wired.longest_read_gap_us);
+  EXPECT_EQ(link.late_reads, wired.late_reads);
+  EXPECT_EQ(link.audio_lane_units, wired.audio_lane_units);
+}
+
 TEST(SessionEngineStatistics, FollowStateChangesAndATimerNotEveryPass) {
   SessionEngineRig h;
   h.session->link.available = true;

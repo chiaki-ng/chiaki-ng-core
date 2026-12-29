@@ -524,6 +524,10 @@ auto Session::Core::link_statistics(
                  server.corrupt_frames,
                  server.dynamic_range,
                  server.video_codec};
+  link.socket_receive_buffer = wired.socket_receive_buffer;
+  link.longest_read_gap_us = wired.longest_read_gap_us;
+  link.late_reads = wired.late_reads;
+  link.audio_lane_units = wired.audio_lane_units;
   return link;
 }
 

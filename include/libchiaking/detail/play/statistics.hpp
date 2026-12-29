@@ -26,6 +26,8 @@ struct LinkStatistics {
   /// @brief Number of distinct ECN values counted in
   /// ServiceMarks::ecn_counts.
   static constexpr std::size_t ecn_count = 4;
+  /// @brief Number of counters in audio_lane_units.
+  static constexpr std::size_t audio_lane_count = 16;
 
   /// @brief Round-trip time of the stream connection.
   struct RoundTrip {
@@ -193,6 +195,19 @@ struct LinkStatistics {
   ServiceMarks service_marks{};
   /// @brief The cloud server's own measurements.
   ServerMeasurements server{};
+  /// @brief Receive buffer the operating system gave the stream's socket,
+  /// in bytes. Zero while unknown.
+  std::uint64_t socket_receive_buffer{};
+  /// @brief Longest gap between passes of the stream's receive loop since
+  /// video began, in microseconds.
+  std::uint64_t longest_read_gap_us{};
+  /// @brief Gaps longer than 16,667 microseconds between passes of the
+  /// stream's receive loop since video began.
+  std::uint64_t late_reads{};
+  /// @brief Audio units received per AV lane tag before assembly, excluding
+  /// haptics. Untagged units count towards lane zero and tags past the end
+  /// count towards the last entry.
+  std::array<std::uint64_t, audio_lane_count> audio_lane_units{};
 };
 
 /// @brief Gathers everything a session can report about how it is running.

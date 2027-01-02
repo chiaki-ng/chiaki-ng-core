@@ -73,6 +73,21 @@ TEST_F(CauchyFec8Recovery, RecoversTwoMissingUnitsFromTwoParities) {
       Slots{std::nullopt, std::nullopt, parity2a, parity2b}, 2, 2)));
 }
 
+TEST_F(CauchyFec8Recovery, RecoversUnitsAcrossRegionBoundaries) {
+  remote_play::CauchyFec8Decoder decoder;
+  for (const std::size_t size : {1U, 7U, 8U, 15U, 16U, 17U, 31U, 33U}) {
+    const std::vector<std::byte> first(size, source0.front());
+    const std::vector<std::byte> second(size, source1.front());
+    const std::vector<std::byte> parity(size, parity1.front());
+    const auto recovered =
+        decoder.recover(Slots{first, std::nullopt, parity}, 2, 1);
+    ASSERT_TRUE(recovered) << size;
+    ASSERT_EQ(recovered->size(), 2U);
+    EXPECT_EQ((*recovered)[0], first) << size;
+    EXPECT_EQ((*recovered)[1], second) << size;
+  }
+}
+
 TEST_F(CauchyFec8Recovery, NeedsAsManyUnitsAsSources) {
   EXPECT_EQ(
       error_of(remote_play::CauchyFec8Decoder{}.recover(

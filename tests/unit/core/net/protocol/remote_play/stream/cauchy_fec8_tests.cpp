@@ -8,10 +8,10 @@ extern "C" {
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
-#include <vector>
 
 namespace remote_play_test {
 namespace {
@@ -42,10 +42,10 @@ class CauchyFec8Field : public ::testing::Test {
   }
 
   [[nodiscard]] static auto pattern(std::size_t size, std::size_t seed)
-      -> std::vector<std::byte> {
-    std::vector<std::byte> out(size);
+      -> std::array<std::byte, 1001 + 16> {
+    std::array<std::byte, 1001 + 16> out{};
     auto state = static_cast<std::uint32_t>(seed) * 2654435761U + 1U;
-    for (auto& value : out) {
+    for (auto& value : std::span{out}.first(size)) {
       state = state * 1664525U + 1013904223U;
       value = static_cast<std::byte>(state >> 24U);
     }
@@ -77,16 +77,19 @@ TEST_F(CauchyFec8Field, MultipliesLikeTheBitwiseField) {
 
 TEST_F(CauchyFec8Field, MultipliesRegionsLikeTheBitwiseField) {
   for (int factor = 0; factor < 256; ++factor) {
-    for (const std::size_t size :
+    for (const std::size_t tail :
          {1U, 7U, 15U, 16U, 17U, 31U, 33U, 63U, 1001U}) {
       for (const std::size_t shift : {0U, 1U, 5U, 9U}) {
+        // gf-complete expects matching alignment and consumes the entire
+        // prefix up to the first aligned byte before processing the tail.
+        const auto size = tail + (shift == 0 ? 0 : 16 - shift);
         const auto source_store = pattern(
             size + shift, static_cast<std::size_t>(factor) * 131U + size);
         const auto original_store = pattern(
             size + shift, static_cast<std::size_t>(factor) * 137U + size);
-        auto source_copy = source_store;
-        auto added = original_store;
-        auto written = original_store;
+        alignas(16) auto source_copy = source_store;
+        alignas(16) auto added = original_store;
+        alignas(16) auto written = original_store;
         auto* source = reinterpret_cast<char*>(source_copy.data() + shift);
         galois_w08_region_multiply(
             source, factor, static_cast<int>(size),

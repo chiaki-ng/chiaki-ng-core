@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <numeric>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace play_test {
@@ -94,6 +95,21 @@ TEST_F(AudioPlayoutTest, PlaysPushedAudioInOrderInWholeBlocks) {
   EXPECT_EQ(stats.silent_frames, 440U + 460U);
   EXPECT_EQ(stats.buffered_frames, 0U);
   EXPECT_EQ(stats.maximum_buffered_frames, 960U);
+}
+
+TEST_F(AudioPlayoutTest, OnePushFinishesAStagedBlockAndQueuesTwoMore) {
+  auto playout = make();
+  constexpr std::size_t frames = AudioPlayout::block_frames * 3;
+  const auto samples = counting(frames);
+  const std::span<const std::int16_t> input{samples};
+  const auto split = (AudioPlayout::block_frames - 1) * channels;
+  playout.push(input.first(split));
+  EXPECT_EQ(playout.buffered_frames(), 0U);
+  playout.push(input.subspan(split));
+  EXPECT_EQ(playout.statistics().pushed_frames, frames);
+  std::vector<std::int16_t> pulled(samples.size());
+  ASSERT_EQ(playout.pull(pulled), frames);
+  EXPECT_EQ(pulled, samples);
 }
 
 TEST_F(AudioPlayoutTest, ShortPacketsFillTheWholeBufferAndStillTrim) {

@@ -147,7 +147,7 @@ auto SharedSession::Core::source_joined(const net::kakusan::SeatBinding& seat,
                                   : net::kakusan::Error::internal);
   }
   spoke->join_resolved = true;
-  if (find_console_seat(console_seat) != nullptr) {
+  if (occupied(console_seat)) {
     feed(*spoke, SourceJoinFailed{now_});
     settle();
     return net::kakusan::fail(net::kakusan::Error::source_join_failed);
@@ -192,11 +192,30 @@ auto SharedSession::Core::source_join_failed(
 void SharedSession::Core::source_rumble(const SourceRumble& rumble,
                                         std::uint64_t now_us) {
   advance(now_us);
-  auto* spoke = find_console_seat(rumble.seat);
-  if (spoke == nullptr) return;
-  feed(*spoke,
-       RumbleSampled{now_, rumble.low_frequency, rumble.high_frequency});
+  for (std::size_t index = 0; index < spokes_.size(); ++index) {
+    auto& spoke = *spokes_[index];
+    if (spoke.console_seat == rumble.seat)
+      feed(spoke,
+           RumbleSampled{now_, rumble.low_frequency, rumble.high_frequency});
+  }
   settle();
+}
+
+auto SharedSession::Core::source_moved(const net::kakusan::SeatBinding& seat,
+                                       controllers::SeatNumber console_seat,
+                                       std::uint64_t now_us)
+    -> net::kakusan::Result<void> {
+  advance(now_us);
+  auto* spoke = find_binding(seat);
+  if (spoke == nullptr || !spoke->console_seat)
+    return net::kakusan::fail(net::kakusan::Error::internal);
+  if (spoke->console_seat == console_seat) return {};
+  if (occupied(console_seat))
+    return net::kakusan::fail(net::kakusan::Error::source_join_failed);
+  spoke->console_seat = console_seat;
+  feed(*spoke, RumbleSampled{now_, 0, 0});
+  settle();
+  return {};
 }
 
 void SharedSession::Core::source_unseated(controllers::SeatNumber console_seat,
@@ -449,6 +468,11 @@ auto SharedSession::Core::find_console_seat(
     controllers::SeatNumber seat) noexcept -> Spoke* {
   return find_if(
       [seat](const Spoke& spoke) { return spoke.console_seat == seat; });
+}
+
+auto SharedSession::Core::occupied(controllers::SeatNumber seat) noexcept
+    -> bool {
+  return !seat.is_first() && find_console_seat(seat) != nullptr;
 }
 
 auto SharedSession::Core::find_binding(

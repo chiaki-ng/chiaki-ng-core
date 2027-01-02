@@ -135,6 +135,52 @@ TEST_F(SharedSessionCoreSourceJoin, OntoATakenConsoleSeatFailsTheNewcomer) {
   EXPECT_FALSE(rig.session->source_join_failed(seat, rig.now));
 }
 
+TEST_F(SharedSessionCoreSeats, LetSeveralGuestsPlayInTheFirst) {
+  CoreRig rig;
+  ASSERT_TRUE(rig.session);
+  ASSERT_NO_FATAL_FAILURE(rig.admit(0x71, 0));
+  const auto first = rig.party;
+  ASSERT_NO_FATAL_FAILURE(rig.admit(0x72, 0));
+  const auto second = rig.party;
+  rig.run(1500);
+  EXPECT_EQ(rig.host_state(first.id), Progress::playing);
+  EXPECT_EQ(rig.host_state(second.id), Progress::playing);
+  EXPECT_EQ(rig.session->seats().remote_seats, 2U);
+}
+
+TEST_F(SharedSessionCoreSeats, CanBeChangedWhileAGuestPlays) {
+  CoreRig rig;
+  ASSERT_TRUE(rig.session);
+  ASSERT_NO_FATAL_FAILURE(rig.admit(0x71, 1));
+  const auto first = rig.party;
+  ASSERT_NO_FATAL_FAILURE(rig.admit(0x72, 2));
+  const auto second = rig.party;
+  const auto seat = *rig.last_state(second.id)->seat;
+
+  const auto taken = rig.session->source_moved(seat, pad_seat(1), rig.now);
+  ASSERT_FALSE(taken);
+  EXPECT_EQ(taken.error(), Error::source_join_failed);
+  const auto unknown =
+      rig.session->source_moved(SeatBinding{3, 99}, pad_seat(3), rig.now);
+  ASSERT_FALSE(unknown);
+  EXPECT_EQ(unknown.error(), Error::internal);
+
+  EXPECT_TRUE(rig.session->source_moved(seat, pad_seat(3), rig.now));
+  rig.drain();
+  rig.run(1500);
+  EXPECT_EQ(rig.host_state(second.id), Progress::playing);
+  EXPECT_EQ(second.guest->state(), Progress::playing);
+  EXPECT_TRUE(rig.removals(second.id).empty());
+
+  rig.session->source_unseated(pad_seat(2), rig.now);
+  rig.run(50);
+  EXPECT_EQ(rig.host_state(second.id), Progress::playing);
+  rig.session->source_unseated(pad_seat(3), rig.now);
+  rig.run(1500);
+  EXPECT_EQ(rig.host_state(second.id), Progress::gone);
+  EXPECT_EQ(rig.host_state(first.id), Progress::playing);
+}
+
 TEST_F(SharedSessionCoreSeats, TakenBackForLocalPlayersRevokeAGrantedGuest) {
   CoreRig rig{*SharingRules::create(2, 1, button_mask)};
   ASSERT_TRUE(rig.session);

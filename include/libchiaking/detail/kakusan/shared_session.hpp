@@ -81,6 +81,10 @@ struct GuestSeating {
   std::optional<AccountId> as{};
   /// @brief The console seat the host would like the guest to have; the
   /// console may give another.
+  ///
+  /// The first seat is the host's own. A guest given it takes no seat on the
+  /// console: they share the host's controls, and the host adds their input
+  /// with SharedSession::shared_controller_state.
   std::optional<controllers::SeatNumber> preferred{};
 };
 
@@ -101,7 +105,8 @@ struct PlayerSummary {
   /// @brief The Kakusan seat granted to the guest, once there is one.
   std::optional<SeatGrant> grant{};
   /// @brief The console seat the guest is playing in; present once the
-  /// console has seated them.
+  /// console has seated them, and the first seat while they share the host's
+  /// controls.
   std::optional<controllers::SeatNumber> console_seat{};
   /// @brief The guest device's public key; present once their reply has been
   /// accepted.
@@ -109,7 +114,7 @@ struct PlayerSummary {
   /// @brief The fingerprint of device.
   std::optional<Fingerprint> fingerprint{};
   /// @brief The console seat being held for the guest while the console is
-  /// still seating them.
+  /// still seating them, also while they move there from the host's controls.
   std::optional<controllers::SeatNumber> reserved_seat{};
 };
 
@@ -191,12 +196,22 @@ class SharedSession {
     /// @brief The console seat they hold.
     controllers::SeatNumber seat;
   };
-  /// @brief A guest who was playing no longer holds a console seat.
+  /// @brief A guest who was playing no longer holds a console seat. When they
+  /// moved with SharedSession::reseat, PlayerSeated follows with the new one.
   struct PlayerUnseated {
     /// @brief The guest who was unseated.
     GuestId guest{};
     /// @brief The console seat that was freed.
     controllers::SeatNumber seat;
+  };
+  /// @brief A guest sharing the host's controls could not move to a seat of
+  /// their own. Their visit goes on and they still share the controls.
+  struct PlayerMoveRefused {
+    /// @brief The guest who stayed where they were.
+    GuestId guest{};
+    /// @brief Why: Refusal::Kind::no_free_seat or
+    /// Refusal::Kind::console_refused_seat.
+    Refusal refusal{Refusal::Kind::internal};
   };
   /// @brief The seat counts changed.
   struct SeatsChanged {
@@ -221,10 +236,10 @@ class SharedSession {
   struct SharingEnded {};
 
   /// @brief Everything a SharedSession can report to its observer.
-  using Event =
-      std::variant<InvitationReady, PlayerIdentified, CodeToReadOut,
-                   PlayerChanged, PlayerSeated, PlayerUnseated, SeatsChanged,
-                   StreamShared, SharingFailed, SharingEnded>;
+  using Event = std::variant<InvitationReady, PlayerIdentified, CodeToReadOut,
+                             PlayerChanged, PlayerSeated, PlayerUnseated,
+                             SeatsChanged, StreamShared, SharingFailed,
+                             SharingEnded, PlayerMoveRefused>;
 
   /// @brief Receives the events of one shared session; implemented by the
   /// frontend.
@@ -341,6 +356,36 @@ class SharedSession {
   /// @retval Refusal::Kind::internal The guest is unknown.
   [[nodiscard]] auto give_seat(const GuestId& guest, GuestSeating seating = {})
       -> Expected<void, Refusal>;
+  /// @brief Moves a guest between the host's controls and a seat of their own
+  /// without interrupting their visit.
+  ///
+  /// Moving to the host's controls (GuestSeating::preferred is the first
+  /// seat) gives up the guest's console seat, or calls off a move to one.
+  /// Moving to a seat asks the console for it, and the guest keeps sharing
+  /// the controls until the console answers. The outcome arrives as events:
+  /// PlayerUnseated, PlayerSeated and PlayerChanged when they moved, or
+  /// PlayerMoveRefused when they stayed.
+  ///
+  /// @param guest The guest to move.
+  /// @param seating Where to, and how the console should seat them.
+  /// @return Nothing once the move has begun, or when the guest already shares
+  ///     the controls they were to move to.
+  /// @retval Refusal::Kind::not_sharing Sharing has stopped.
+  /// @retval Refusal::Kind::internal The guest is unknown or not seated.
+  /// @retval Refusal::Kind::invalid_argument A seat was asked for and the
+  ///     guest already has one of their own or is moving to one.
+  [[nodiscard]] auto reseat(const GuestId& guest, const GuestSeating& seating)
+      -> Expected<void, Refusal>;
+  /// @brief The input of the guests sharing the host's controls, combined.
+  ///
+  /// The library does not send it: combine it with the host's own input, as
+  /// controllers::ControllerInput::merged does, whenever that is sent. Takes
+  /// the session's lock briefly; safe from any thread.
+  ///
+  /// @return The combined state, or nothing when no guest shares the controls
+  ///     or sharing has stopped.
+  auto shared_controller_state() const
+      -> std::optional<controllers::ControllerState>;
   /// @brief Removes a guest from the shared session.
   ///
   /// Despite the name this ends the guest's whole visit, whether or not they

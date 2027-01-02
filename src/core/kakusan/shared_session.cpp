@@ -37,6 +37,7 @@ void SharedSession::Hosting::never_began() noexcept {
 
 auto SharedSession::Hosting::leave_session() -> std::vector<Seated> {
   session_ = nullptr;
+  shared_controls_ = {};
   return std::exchange(seated_, {});
 }
 
@@ -47,6 +48,7 @@ auto SharedSession::Hosting::close() -> std::optional<Closed> {
   live_ = false;
   closed.sharing = std::exchange(sharing_, std::nullopt);
   closed.seated = std::exchange(seated_, {});
+  shared_controls_ = {};
   session_ = nullptr;
   tracked_.clear();
   tracked_overflow_ = false;
@@ -106,6 +108,8 @@ auto SharedSession::Hosting::changed(PlayerSummary player) -> PlayerSummary {
 
 auto SharedSession::Hosting::shown(PlayerSummary player) const
     -> PlayerSummary {
+  if (shared_controls_.holds(player.guest))
+    player.console_seat = controllers::SeatNumber::first();
   const auto found = std::ranges::find(seated_, player.guest, &Seated::guest);
   if (found == seated_.end()) return player;
   if (found->joined) {
@@ -231,6 +235,17 @@ auto SharedSession::verify(const GuestId& guest, const VerificationCode& theirs)
 auto SharedSession::give_seat(const GuestId& guest, GuestSeating seating)
     -> Expected<void, Refusal> {
   return hosting_->host().give_seat(guest, seating);
+}
+
+auto SharedSession::reseat(const GuestId& guest, const GuestSeating& seating)
+    -> Expected<void, Refusal> {
+  return hosting_->host().reseat(guest, seating);
+}
+
+auto SharedSession::shared_controller_state() const
+    -> std::optional<controllers::ControllerState> {
+  const platform::Lock lock{hosting_->mutex()};
+  return hosting_->shared_controls().merged();
 }
 
 auto SharedSession::take_back_seat(const GuestId& guest)

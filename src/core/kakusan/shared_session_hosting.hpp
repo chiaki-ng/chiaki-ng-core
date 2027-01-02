@@ -9,6 +9,7 @@
 #include "src/core/kakusan/adapters/pump_gate.hpp"
 #include "src/core/kakusan/adapters/shared_session/shared_session_core.hpp"
 #include "src/core/kakusan/kakusan_core.hpp"
+#include "src/core/kakusan/model/shared_controls.hpp"
 #include "src/core/kakusan/usecases/host.hpp"
 
 #include <atomic>
@@ -290,6 +291,11 @@ class SharedSession::Hosting {
   /// @param guest The guest.
   /// @return The entry, to destroy outside the lock, or nothing.
   auto take(const GuestId& guest) -> std::optional<Seated>;
+  /// @brief The guests sharing the host's controls. Use with mutex() held.
+  /// @return The guests and their input.
+  auto shared_controls() noexcept -> SharedControls& {
+    return shared_controls_;
+  }
 
  private:
   /// @brief Removes one entry from the seats held.
@@ -326,6 +332,8 @@ class SharedSession::Hosting {
   std::vector<Tracked> tracked_;
   /// @brief The console seats held for guests.
   std::vector<Seated> seated_;
+  /// @brief The guests sharing the host's controls.
+  SharedControls shared_controls_;
   /// @brief The last guest tag drawn.
   std::uint64_t guest_tags_{};
   /// @brief Whether a guest could not be tracked for want of room.

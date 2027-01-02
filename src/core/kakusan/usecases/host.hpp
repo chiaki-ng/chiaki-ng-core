@@ -48,6 +48,12 @@ class Host final : private play::SharedAudience {
     /// @brief Their Kakusan seat.
     SeatGrant grant;
   };
+  /// @brief Step: ask the console to seat a guest who shares the host's
+  /// controls.
+  struct Moving {
+    /// @brief The guest.
+    GuestId guest;
+  };
   /// @brief Step: give up the console seat held for a guest.
   struct Removal {
     /// @brief The guest.
@@ -70,8 +76,8 @@ class Host final : private play::SharedAudience {
 
   /// @brief Anything delivered after a pump turn: an event for the observer
   /// or work for the console.
-  using Step = std::variant<SharedSession::Event, Joining, Removal, Input,
-                            Keyframe, Note>;
+  using Step = std::variant<SharedSession::Event, Joining, Moving, Removal,
+                            Input, Keyframe, Note>;
 
   /// @brief Binds the use case to its hosting.
   /// @param hosting The hosting that owns this object.
@@ -145,6 +151,16 @@ class Host final : private play::SharedAudience {
   [[nodiscard]] auto give_seat(const GuestId& guest,
                                const GuestSeating& seating)
       -> Expected<void, Refusal>;
+  /// @brief Moves a guest; see SharedSession::reseat.
+  /// @param guest The guest.
+  /// @param seating Where to, and how the console should seat them.
+  /// @return Nothing once the move has begun.
+  /// @retval Refusal::Kind::not_sharing Sharing stopped.
+  /// @retval Refusal::Kind::internal The guest is unknown or not seated.
+  /// @retval Refusal::Kind::invalid_argument The guest already has a seat of
+  ///     their own or is moving to one.
+  [[nodiscard]] auto reseat(const GuestId& guest, const GuestSeating& seating)
+      -> Expected<void, Refusal>;
   /// @brief Removes a guest; see SharedSession::take_back_seat.
   /// @param guest The guest.
   /// @return Nothing once the removal has begun.
@@ -204,6 +220,20 @@ class Host final : private play::SharedAudience {
         std::max(duration, std::chrono::milliseconds::zero())}
                                           .count());
   }
+  /// @brief Tells whether a seating shares the host's controls.
+  /// @param seating The seating.
+  /// @return True when it prefers the first console seat.
+  static constexpr auto shares_controls(const GuestSeating& seating) noexcept
+      -> bool {
+    return seating.preferred && seating.preferred->is_first();
+  }
+  /// @brief The protocol's name for a Kakusan seat.
+  /// @param grant The Kakusan seat.
+  /// @return Its binding.
+  static constexpr auto binding(const SeatGrant& grant) noexcept
+      -> net::kakusan::SeatBinding {
+    return {grant.number, grant.generation};
+  }
   /// @brief Formats a duration for the tuning log line.
   /// @param duration The duration.
   /// @return Its count of milliseconds as text.
@@ -226,15 +256,16 @@ class Host final : private play::SharedAudience {
   /// @param feedback The console's feedback.
   void feedback(const controllers::ControllerFeedback& feedback) override;
   /// @brief Tells the core the console seated a guest, and reports
-  /// PlayerSeated; drops the console seat when the core refuses.
+  /// PlayerSeated, after PlayerUnseated when they moved there; drops the
+  /// console seat when the core refuses.
   /// @param seat The console seat.
   void guest_seated(controllers::SeatNumber seat) override;
   /// @brief Drops the console seat request and tells the core the join
-  /// failed.
+  /// failed, or reports the move refused when the guest shares the controls.
   /// @param refusal Which seat and why.
   void guest_seat_refused(const play::SeatRefusal& refusal) override;
   /// @brief Tells the core a guest lost their console seat and reports
-  /// PlayerUnseated, or a failed join when they were never seated.
+  /// PlayerUnseated, or a failed join or move when they were never seated.
   /// @param seat The console seat.
   void guest_unseated(controllers::SeatNumber seat) override;
   /// @brief Logs and reports SharingFailed with
@@ -297,14 +328,20 @@ class Host final : private play::SharedAudience {
   void deliver(SharedSession::Event event);
   /// @brief Asks the session for a console seat for the guest, as they asked
   /// to be seated, and reports the reservation; a refused request fails the
-  /// join.
+  /// join. A guest who is to share the host's controls is seated at once.
   /// @param joining The step.
   void deliver(const Joining& joining);
-  /// @brief Gives up the guest's console seat and reports PlayerUnseated if
-  /// they had been seated.
+  /// @brief Asks the session for a console seat for a guest sharing the
+  /// controls, unless the move was called off, and reports the reservation or
+  /// the refusal.
+  /// @param moving The step.
+  void deliver(const Moving& moving);
+  /// @brief Gives up the guest's console seat or their share of the controls,
+  /// and reports PlayerUnseated if they had been seated.
   /// @param removal The step.
   void deliver(const Removal& removal);
-  /// @brief Sends the guest's state through their console seat once seated.
+  /// @brief Keeps the guest's state while they share the controls, or sends
+  /// it through their console seat once seated.
   /// @param input The step.
   void deliver(const Input& input);
   /// @brief Asks the session for a keyframe.
@@ -313,6 +350,23 @@ class Host final : private play::SharedAudience {
   /// @brief Logs a note no longer than SharedSession::diagnostic_limit.
   /// @param note The step.
   void deliver(const Note& note);
+  /// @brief Lets a guest who just joined share the host's controls, and
+  /// reports PlayerSeated.
+  /// @param joining The guest and their Kakusan seat.
+  void share_controls(const Joining& joining);
+  /// @brief Asks the session for a console seat and holds it for the guest.
+  /// Call with the lock held.
+  /// @param guest The guest.
+  /// @param grant Their Kakusan seat.
+  /// @param seating How to seat them.
+  /// @return Whether a seat is held.
+  [[nodiscard]] auto request_seat(const GuestId& guest, const SeatGrant& grant,
+                                  const GuestSeating& seating) -> bool;
+  /// @brief Reports that a guest still shares the controls because they could
+  /// not move.
+  /// @param guest The guest.
+  /// @param refusal Why.
+  void move_refused(const GuestId& guest, Refusal refusal);
   /// @brief Tells the core the console could not seat the guest in a shared
   /// play seat.
   /// @param grant The Kakusan seat.

@@ -260,7 +260,8 @@ class SharedSession::Core {
   /// @return Nothing once the setup is on its way.
   /// @retval net::kakusan::Error::source_join_failed The guest had gone while
   ///     being seated, and a RemovalRequested asks for the console seat back;
-  ///     or another guest already holds that console seat, and the joining
+  ///     or another guest already holds that console seat, which only the
+  ///     first, the host's own, allows, and the joining
   ///     guest's visit fails as source_join_failed() would fail it, with no
   ///     removal of the console seat, which stays with the guest holding it.
   /// @retval net::kakusan::Error::internal No guest is being seated in that
@@ -282,7 +283,24 @@ class SharedSession::Core {
   [[nodiscard]] auto source_join_failed(const net::kakusan::SeatBinding& seat,
                                         std::uint64_t now_us)
       -> net::kakusan::Result<void>;
-  /// @brief Passes a rumble to the guest in its console seat, if any.
+  /// @brief Records that a seated guest now plays in another console seat.
+  ///
+  /// Their visit and Kakusan seat are unaffected, so the guest is told
+  /// nothing; a rumble from the old seat is stopped.
+  /// @param seat The guest's Kakusan seat.
+  /// @param console_seat The console seat they play in from now on. Any number
+  ///     of guests may play in the first, the host's own.
+  /// @param now_us The current monotonic time, in microseconds.
+  /// @return Nothing on success.
+  /// @retval net::kakusan::Error::internal No guest with that Kakusan seat is
+  ///     seated on the console.
+  /// @retval net::kakusan::Error::source_join_failed Another guest holds that
+  ///     console seat; nothing changed.
+  [[nodiscard]] auto source_moved(const net::kakusan::SeatBinding& seat,
+                                  controllers::SeatNumber console_seat,
+                                  std::uint64_t now_us)
+      -> net::kakusan::Result<void>;
+  /// @brief Passes a rumble to every guest in its console seat.
   /// @param rumble The rumble, already scaled.
   /// @param now_us The current monotonic time, in microseconds.
   void source_rumble(const SourceRumble& rumble, std::uint64_t now_us);
@@ -475,6 +493,11 @@ class SharedSession::Core {
   /// @param seat The console seat.
   /// @return The spoke, or null.
   auto find_console_seat(controllers::SeatNumber seat) noexcept -> Spoke*;
+  /// @brief Tells whether a console seat can take no further guest.
+  /// @param seat The console seat.
+  /// @return True when a guest holds it, except for the first seat, which
+  ///     guests share with the host.
+  auto occupied(controllers::SeatNumber seat) noexcept -> bool;
   /// @brief Finds the spoke whose machine holds a Kakusan seat.
   /// @param seat The Kakusan seat.
   /// @return The spoke, or null.

@@ -700,9 +700,12 @@ Apple App Store and TestFlight, that requires the work to be distributed
 subject to the service's own terms of service, usage rules, technical
 protection measures or limits on the devices or accounts on which it may be
 installed, even where those terms would otherwise be further restrictions
-under sections 7 and 10 of this License. Every recipient of such a copy keeps
-all rights this License grants, including the right to receive the
-Corresponding Source of the conveyed version at no charge.
+under sections 7 and 10 of this License. This includes conveying the work
+combined with a distribution service's own software development kit, such as
+the Steamworks SDK, that the service requires or provides for its features.
+Every recipient of such a copy keeps all rights this License grants, including
+the right to receive the Corresponding Source of the conveyed version at no
+charge.
 
 This permission is given only to the maintainers of chiaki-ng. It is not an
 additional permission under section 7 of this License: it does not pass to
